@@ -76,8 +76,26 @@ const EnvSchema = z
   SEARCH_RADIUS_LOCALITY_METERS: z.coerce.number().positive().default(DEFAULT_RADIUS_BY_PRECISION.locality),
   SEARCH_RADIUS_CITY_METERS: z.coerce.number().positive().default(DEFAULT_RADIUS_BY_PRECISION.city),
   SEARCH_RADIUS_DISTRICT_METERS: z.coerce.number().positive().default(DEFAULT_RADIUS_BY_PRECISION.district),
+  // Blue Dots Exchange: records copied from other exchanges, publish, sync and purge.
+  EXCHANGE_ENABLED: envBool(false),
+  // This exchange's id (a DNS name); results from local records carry it.
+  EXCHANGE_ID: z.string().min(1).optional(),
+  // Owner (user id) of the Exchange Adapter's API key: the only caller of
+  // sync, publish and purge.
+  EXCHANGE_ADAPTER_USER_ID: z.string().min(1).optional(),
+  EXCHANGE_INGEST_STREAM: z.string().default('signals:exchange-item-events'),
+  EXCHANGE_PUBLISH_MAX_RECORDS: z.coerce.number().int().positive().max(1000).default(100),
+  EXCHANGE_EXPIRY_INTERVAL_MS: z.coerce.number().int().positive().default(300_000),
+  // merged: one ranking over local records and copies; own_first: local results, then copies.
+  DISCOVER_RESULT_ORDER: z.enum(['merged', 'own_first']).default('merged'),
   })
   .superRefine((e, ctx) => {
+    if (e.EXCHANGE_ENABLED) {
+      const missing = (['EXCHANGE_ID', 'EXCHANGE_ADAPTER_USER_ID'] as const).filter((k) => e[k] === undefined);
+      if (missing.length > 0) {
+        ctx.addIssue({ code: 'custom', message: `EXCHANGE_ENABLED=true needs ${missing.join(', ')}` });
+      }
+    }
     const set = GEOCODE_VARS.filter((k) => e[k] !== undefined);
     if (set.length === 0 || set.length === GEOCODE_VARS.length) return;
     const missing = GEOCODE_VARS.filter((k) => e[k] === undefined);
@@ -100,6 +118,18 @@ export type Config = {
   // clientSecret must never be logged.
   geocode?: { baseUrl: string; tokenUrl: string; clientId: string; clientSecret: string; timeoutMs: number };
   apiReference: { enabled: boolean; publicBaseUrl?: string };
+  discover: { resultOrder: 'merged' | 'own_first' };
+  /** Present only when EXCHANGE_ENABLED=true. */
+  exchange?: ExchangeConfig;
+};
+
+export type ExchangeConfig = {
+  exchangeId: string;
+  adapterUserId: string;
+  ingestStream: string;
+  dlqStream: string;
+  publishMaxRecords: number;
+  expiryIntervalMs: number;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env): Config {
@@ -135,6 +165,18 @@ export function loadConfig(env: NodeJS.ProcessEnv | Record<string, string | unde
           }
         : undefined,
     runMigrations: e.RUN_MIGRATIONS,
+    discover: { resultOrder: e.DISCOVER_RESULT_ORDER },
+    exchange:
+      e.EXCHANGE_ENABLED && e.EXCHANGE_ID && e.EXCHANGE_ADAPTER_USER_ID
+        ? {
+            exchangeId: e.EXCHANGE_ID,
+            adapterUserId: e.EXCHANGE_ADAPTER_USER_ID,
+            ingestStream: e.EXCHANGE_INGEST_STREAM,
+            dlqStream: `${e.EXCHANGE_INGEST_STREAM}:dlq`,
+            publishMaxRecords: e.EXCHANGE_PUBLISH_MAX_RECORDS,
+            expiryIntervalMs: e.EXCHANGE_EXPIRY_INTERVAL_MS,
+          }
+        : undefined,
     apiReference: {
       enabled:
         e.API_REFERENCE_ENABLED === 'true' &&

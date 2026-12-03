@@ -112,7 +112,7 @@
         }
       }
     },
-    "/v1/search": {
+    "/v1/discover": {
       "post": {
         "summary": "Search items by meaning, location, and/or structured filters",
         "tags": [
@@ -391,6 +391,9 @@
                                 "maximum": 253402300799
                               }
                             }
+                          },
+                          "includeOtherExchanges": {
+                            "type": "boolean"
                           }
                         }
                       },
@@ -412,6 +415,19 @@
                             "type": "integer",
                             "minimum": 0,
                             "maximum": 9007199254740991
+                          }
+                        }
+                      },
+                      "scope": {
+                        "type": "object",
+                        "properties": {
+                          "purpose": {
+                            "default": "user",
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "sync"
+                            ]
                           }
                         }
                       }
@@ -440,124 +456,98 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "context": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "version": {
-                          "default": "1.0.0",
-                          "type": "string"
+                        "context": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "default": "1.0.0",
+                              "type": "string"
+                            },
+                            "messageId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "timestamp": {
+                              "type": "string"
+                            },
+                            "networkId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "itemType": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "messageId",
+                            "networkId",
+                            "domain",
+                            "itemType"
+                          ],
+                          "additionalProperties": false
                         },
-                        "messageId": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "timestamp": {
-                          "type": "string"
-                        },
-                        "networkId": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "domain": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "itemType": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "version",
-                        "messageId",
-                        "networkId",
-                        "domain",
-                        "itemType"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "message": {
-                      "type": "object",
-                      "properties": {
-                        "items": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "item_network": {
-                                "type": "string"
-                              },
-                              "item_domain": {
-                                "type": "string"
-                              },
-                              "item_type": {
-                                "type": "string"
-                              },
-                              "item_id": {
-                                "type": "string"
-                              },
-                              "item_state": {
-                                "type": "object",
-                                "additionalProperties": {}
-                              },
-                              "item_locations": {
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "lat": {
-                                      "type": "number"
-                                    },
-                                    "lng": {
-                                      "type": "number"
-                                    },
-                                    "label": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "lat",
-                                    "lng"
-                                  ],
-                                  "additionalProperties": false
-                                }
-                              },
-                              "item_instance_url": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "item_schema_url": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "created_at": {
-                                "type": "string"
-                              },
-                              "updated_at": {
-                                "type": "string"
-                              },
-                              "created_by": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "lifecycle_status": {
-                                "type": "string"
-                              },
-                              "score": {
-                                "type": "number"
-                              },
-                              "distanceMeters": {
-                                "type": "number"
-                              },
-                              "action": {
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
                                 "type": "object",
                                 "properties": {
-                                  "type": {
+                                  "item_network": {
                                     "type": "string"
                                   },
-                                  "status": {
+                                  "item_domain": {
+                                    "type": "string"
+                                  },
+                                  "item_type": {
+                                    "type": "string"
+                                  },
+                                  "item_id": {
+                                    "type": "string"
+                                  },
+                                  "item_state": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  },
+                                  "item_locations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "lat": {
+                                          "type": "number"
+                                        },
+                                        "lng": {
+                                          "type": "number"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "lat",
+                                        "lng"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_instance_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "item_schema_url": {
+                                    "nullable": true,
                                     "type": "string"
                                   },
                                   "created_at": {
@@ -565,138 +555,1852 @@
                                   },
                                   "updated_at": {
                                     "type": "string"
+                                  },
+                                  "created_by": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "lifecycle_status": {
+                                    "type": "string"
+                                  },
+                                  "score": {
+                                    "type": "number"
+                                  },
+                                  "distanceMeters": {
+                                    "type": "number"
+                                  },
+                                  "action": {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string"
+                                      },
+                                      "created_at": {
+                                        "type": "string"
+                                      },
+                                      "updated_at": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "status",
+                                      "created_at",
+                                      "updated_at"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "exchange_id": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
-                                  "type",
-                                  "status",
+                                  "item_network",
+                                  "item_domain",
+                                  "item_type",
+                                  "item_id",
+                                  "item_state",
+                                  "item_locations",
+                                  "item_instance_url",
+                                  "item_schema_url",
                                   "created_at",
-                                  "updated_at"
+                                  "updated_at",
+                                  "created_by",
+                                  "lifecycle_status"
                                 ],
                                 "additionalProperties": false
                               }
                             },
-                            "required": [
-                              "item_network",
-                              "item_domain",
-                              "item_type",
-                              "item_id",
-                              "item_state",
-                              "item_locations",
-                              "item_instance_url",
-                              "item_schema_url",
-                              "created_at",
-                              "updated_at",
-                              "created_by",
-                              "lifecycle_status"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "meta": {
-                          "type": "object",
-                          "properties": {
-                            "total": {
-                              "type": "number"
-                            },
-                            "limit": {
-                              "type": "number"
-                            },
-                            "offset": {
-                              "type": "number"
-                            },
-                            "sort_applied": {
-                              "type": "string",
-                              "enum": [
-                                "relevance",
-                                "newest",
-                                "nearest"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "total",
-                            "limit",
-                            "offset",
-                            "sort_applied"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "resolvedLocation": {
-                          "type": "object",
-                          "properties": {
-                            "input": {
-                              "type": "string"
-                            },
-                            "label": {
-                              "type": "string"
-                            },
-                            "point": {
+                            "meta": {
                               "type": "object",
                               "properties": {
-                                "type": {
+                                "total": {
+                                  "type": "number"
+                                },
+                                "limit": {
+                                  "type": "number"
+                                },
+                                "offset": {
+                                  "type": "number"
+                                },
+                                "sort_applied": {
                                   "type": "string",
                                   "enum": [
-                                    "Point"
+                                    "relevance",
+                                    "newest",
+                                    "nearest"
                                   ]
                                 },
-                                "coordinates": {
-                                  "type": "array",
-                                  "items": {
-                                    "anyOf": [
-                                      {
-                                        "type": "number"
-                                      },
-                                      {
-                                        "type": "number"
-                                      }
-                                    ]
-                                  },
-                                  "minItems": 2,
-                                  "maxItems": 2
+                                "totalLocal": {
+                                  "type": "number"
+                                },
+                                "totalOther": {
+                                  "type": "number"
                                 }
                               },
                               "required": [
-                                "type",
-                                "coordinates"
+                                "total",
+                                "limit",
+                                "offset",
+                                "sort_applied"
                               ],
                               "additionalProperties": false
                             },
-                            "precision": {
-                              "type": "string",
-                              "enum": [
-                                "postal_code",
-                                "locality",
-                                "city",
-                                "district"
-                              ]
-                            },
-                            "radiusMeters": {
-                              "type": "number"
+                            "resolvedLocation": {
+                              "type": "object",
+                              "properties": {
+                                "input": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "point": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": [
+                                        "Point"
+                                      ]
+                                    },
+                                    "coordinates": {
+                                      "type": "array",
+                                      "items": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ]
+                                      },
+                                      "minItems": 2,
+                                      "maxItems": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "coordinates"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "precision": {
+                                  "type": "string",
+                                  "enum": [
+                                    "postal_code",
+                                    "locality",
+                                    "city",
+                                    "district"
+                                  ]
+                                },
+                                "radiusMeters": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "input",
+                                "label",
+                                "point",
+                                "precision",
+                                "radiusMeters"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
-                            "input",
-                            "label",
-                            "point",
-                            "precision",
-                            "radiusMeters"
+                            "items",
+                            "meta"
                           ],
                           "additionalProperties": false
                         }
                       },
                       "required": [
-                        "items",
-                        "meta"
+                        "context",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "context": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "default": "1.0.0",
+                              "type": "string"
+                            },
+                            "messageId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "timestamp": {
+                              "type": "string"
+                            },
+                            "networkId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "itemType": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "messageId",
+                            "networkId",
+                            "domain",
+                            "itemType"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "item_network": {
+                                    "type": "string"
+                                  },
+                                  "item_domain": {
+                                    "type": "string"
+                                  },
+                                  "item_type": {
+                                    "type": "string"
+                                  },
+                                  "item_id": {
+                                    "type": "string"
+                                  },
+                                  "item_state": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  },
+                                  "item_locations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "lat": {
+                                          "type": "number"
+                                        },
+                                        "lng": {
+                                          "type": "number"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "lat",
+                                        "lng"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_instance_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "item_schema_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "created_at": {
+                                    "type": "string"
+                                  },
+                                  "updated_at": {
+                                    "type": "string"
+                                  },
+                                  "lifecycle_status": {
+                                    "type": "string"
+                                  },
+                                  "exchange_id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "item_network",
+                                  "item_domain",
+                                  "item_type",
+                                  "item_id",
+                                  "item_state",
+                                  "item_locations",
+                                  "item_instance_url",
+                                  "item_schema_url",
+                                  "created_at",
+                                  "updated_at",
+                                  "lifecycle_status",
+                                  "exchange_id"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "meta": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "number"
+                                },
+                                "limit": {
+                                  "type": "number"
+                                },
+                                "offset": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "limit",
+                                "offset"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "meta"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "context",
+                        "message"
                       ],
                       "additionalProperties": false
                     }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
                   },
                   "required": [
-                    "context",
+                    "error",
                     "message"
                   ],
                   "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/discover/flat": {
+      "post": {
+        "summary": "Flattened search for one-level-only tool integrations (e.g. Raya)",
+        "tags": [
+          "search"
+        ],
+        "description": "Same search as POST /v1/discover, but the body is a FLAT object whose keys are dot-delimited canonical paths (a numeric segment is an array index) and whose values may all be strings. Leaves are JSON-parsed to restore real types, then validated against the canonical schema. Numeric-looking filter values are parsed as numbers; send a JSON-quoted string (e.g. \"\\\"560001\\\"\") to keep one a string.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "context": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "default": "1.0.0",
+                              "type": "string"
+                            },
+                            "messageId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "timestamp": {
+                              "type": "string"
+                            },
+                            "networkId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "itemType": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "messageId",
+                            "networkId",
+                            "domain",
+                            "itemType"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "item_network": {
+                                    "type": "string"
+                                  },
+                                  "item_domain": {
+                                    "type": "string"
+                                  },
+                                  "item_type": {
+                                    "type": "string"
+                                  },
+                                  "item_id": {
+                                    "type": "string"
+                                  },
+                                  "item_state": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  },
+                                  "item_locations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "lat": {
+                                          "type": "number"
+                                        },
+                                        "lng": {
+                                          "type": "number"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "lat",
+                                        "lng"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_instance_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "item_schema_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "created_at": {
+                                    "type": "string"
+                                  },
+                                  "updated_at": {
+                                    "type": "string"
+                                  },
+                                  "created_by": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "lifecycle_status": {
+                                    "type": "string"
+                                  },
+                                  "score": {
+                                    "type": "number"
+                                  },
+                                  "distanceMeters": {
+                                    "type": "number"
+                                  },
+                                  "action": {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string"
+                                      },
+                                      "created_at": {
+                                        "type": "string"
+                                      },
+                                      "updated_at": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "status",
+                                      "created_at",
+                                      "updated_at"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "exchange_id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "item_network",
+                                  "item_domain",
+                                  "item_type",
+                                  "item_id",
+                                  "item_state",
+                                  "item_locations",
+                                  "item_instance_url",
+                                  "item_schema_url",
+                                  "created_at",
+                                  "updated_at",
+                                  "created_by",
+                                  "lifecycle_status"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "meta": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "number"
+                                },
+                                "limit": {
+                                  "type": "number"
+                                },
+                                "offset": {
+                                  "type": "number"
+                                },
+                                "sort_applied": {
+                                  "type": "string",
+                                  "enum": [
+                                    "relevance",
+                                    "newest",
+                                    "nearest"
+                                  ]
+                                },
+                                "totalLocal": {
+                                  "type": "number"
+                                },
+                                "totalOther": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "limit",
+                                "offset",
+                                "sort_applied"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "resolvedLocation": {
+                              "type": "object",
+                              "properties": {
+                                "input": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "point": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": [
+                                        "Point"
+                                      ]
+                                    },
+                                    "coordinates": {
+                                      "type": "array",
+                                      "items": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ]
+                                      },
+                                      "minItems": 2,
+                                      "maxItems": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "coordinates"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "precision": {
+                                  "type": "string",
+                                  "enum": [
+                                    "postal_code",
+                                    "locality",
+                                    "city",
+                                    "district"
+                                  ]
+                                },
+                                "radiusMeters": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "input",
+                                "label",
+                                "point",
+                                "precision",
+                                "radiusMeters"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "meta"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "context",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "context": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "default": "1.0.0",
+                              "type": "string"
+                            },
+                            "messageId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "timestamp": {
+                              "type": "string"
+                            },
+                            "networkId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "itemType": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "messageId",
+                            "networkId",
+                            "domain",
+                            "itemType"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "item_network": {
+                                    "type": "string"
+                                  },
+                                  "item_domain": {
+                                    "type": "string"
+                                  },
+                                  "item_type": {
+                                    "type": "string"
+                                  },
+                                  "item_id": {
+                                    "type": "string"
+                                  },
+                                  "item_state": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  },
+                                  "item_locations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "lat": {
+                                          "type": "number"
+                                        },
+                                        "lng": {
+                                          "type": "number"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "lat",
+                                        "lng"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_instance_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "item_schema_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "created_at": {
+                                    "type": "string"
+                                  },
+                                  "updated_at": {
+                                    "type": "string"
+                                  },
+                                  "lifecycle_status": {
+                                    "type": "string"
+                                  },
+                                  "exchange_id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "item_network",
+                                  "item_domain",
+                                  "item_type",
+                                  "item_id",
+                                  "item_state",
+                                  "item_locations",
+                                  "item_instance_url",
+                                  "item_schema_url",
+                                  "created_at",
+                                  "updated_at",
+                                  "lifecycle_status",
+                                  "exchange_id"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "meta": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "number"
+                                },
+                                "limit": {
+                                  "type": "number"
+                                },
+                                "offset": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "limit",
+                                "offset"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "meta"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "context",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/search": {
+      "post": {
+        "summary": "Search items by meaning, location, and/or structured filters",
+        "tags": [
+          "search"
+        ],
+        "description": "Beckn-aligned envelope. Provide any combination of textSearch, an anchor item.id, spatial, orderingCenter, sort, and filters. Ordering: pass `intent.sort` (relevance | newest | nearest); when omitted, ordering is inferred as cosine → distance → recency for backward compatibility. `intent.spatial` FILTERS (s_dwithin); `intent.orderingCenter` only ORDERS and never filters. `meta.sort_applied` always reports the order actually used — an order whose precondition is unmet degrades to newest rather than erroring. textSearch narrows results even when an anchor supplies the ranking vector. With an anchor, a filter with objType \"action\" filters on the anchor's latest action with each result, and include_action returns that action. created_at / updated_at filter the item's own dates in epoch seconds. Deprecated: use the /v1/discover path.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "context": {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "default": "1.0.0",
+                        "type": "string"
+                      },
+                      "messageId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "timestamp": {
+                        "type": "string"
+                      },
+                      "networkId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "domain": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "itemType": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "messageId",
+                      "networkId",
+                      "domain",
+                      "itemType"
+                    ]
+                  },
+                  "message": {
+                    "type": "object",
+                    "properties": {
+                      "intent": {
+                        "type": "object",
+                        "properties": {
+                          "textSearch": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "item": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                              }
+                            },
+                            "required": [
+                              "id"
+                            ]
+                          },
+                          "spatial": {
+                            "maxItems": 1,
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "op": {
+                                      "type": "string",
+                                      "enum": [
+                                        "s_dwithin"
+                                      ]
+                                    },
+                                    "geometry": {
+                                      "type": "object",
+                                      "properties": {
+                                        "type": {
+                                          "type": "string",
+                                          "enum": [
+                                            "Point"
+                                          ]
+                                        },
+                                        "coordinates": {
+                                          "type": "array",
+                                          "items": {
+                                            "anyOf": [
+                                              {
+                                                "type": "number"
+                                              },
+                                              {
+                                                "type": "number"
+                                              }
+                                            ]
+                                          },
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        }
+                                      },
+                                      "required": [
+                                        "type",
+                                        "coordinates"
+                                      ]
+                                    },
+                                    "address": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "distanceMeters": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "exclusiveMinimum": true
+                                    }
+                                  },
+                                  "required": [
+                                    "op"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "op": {
+                                      "type": "string",
+                                      "enum": [
+                                        "bbox"
+                                      ]
+                                    },
+                                    "minLat": {
+                                      "type": "number",
+                                      "minimum": -90,
+                                      "maximum": 90
+                                    },
+                                    "minLng": {
+                                      "type": "number",
+                                      "minimum": -180,
+                                      "maximum": 180
+                                    },
+                                    "maxLat": {
+                                      "type": "number",
+                                      "minimum": -90,
+                                      "maximum": 90
+                                    },
+                                    "maxLng": {
+                                      "type": "number",
+                                      "minimum": -180,
+                                      "maximum": 180
+                                    }
+                                  },
+                                  "required": [
+                                    "op",
+                                    "minLat",
+                                    "minLng",
+                                    "maxLat",
+                                    "maxLng"
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          "filters": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "objType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "action"
+                                  ]
+                                },
+                                "op": {
+                                  "type": "string",
+                                  "enum": [
+                                    "eq",
+                                    "neq",
+                                    "in",
+                                    "not_in",
+                                    "contains",
+                                    "contains_any",
+                                    "gt",
+                                    "gte",
+                                    "lt",
+                                    "lte"
+                                  ]
+                                },
+                                "target": {
+                                  "type": "string"
+                                },
+                                "value": {}
+                              },
+                              "required": [
+                                "op",
+                                "target",
+                                "value"
+                              ]
+                            }
+                          },
+                          "sort": {
+                            "type": "string",
+                            "enum": [
+                              "relevance",
+                              "newest",
+                              "nearest"
+                            ]
+                          },
+                          "orderingCenter": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "Point"
+                                ]
+                              },
+                              "coordinates": {
+                                "type": "array",
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "coordinates"
+                            ]
+                          },
+                          "include_action": {
+                            "type": "boolean"
+                          },
+                          "created_at": {
+                            "type": "object",
+                            "properties": {
+                              "gte": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 253402300799
+                              },
+                              "lte": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 253402300799
+                              }
+                            }
+                          },
+                          "updated_at": {
+                            "type": "object",
+                            "properties": {
+                              "gte": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 253402300799
+                              },
+                              "lte": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 253402300799
+                              }
+                            }
+                          },
+                          "includeOtherExchanges": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "pagination": {
+                        "default": {
+                          "limit": 20,
+                          "offset": 0
+                        },
+                        "type": "object",
+                        "properties": {
+                          "limit": {
+                            "default": 20,
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100
+                          },
+                          "offset": {
+                            "default": 0,
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        }
+                      },
+                      "scope": {
+                        "type": "object",
+                        "properties": {
+                          "purpose": {
+                            "default": "user",
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "sync"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "required": [
+                      "intent"
+                    ]
+                  }
+                },
+                "required": [
+                  "context",
+                  "message"
+                ]
+              }
+            }
+          }
+        },
+        "deprecated": true,
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "context": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "default": "1.0.0",
+                              "type": "string"
+                            },
+                            "messageId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "timestamp": {
+                              "type": "string"
+                            },
+                            "networkId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "itemType": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "messageId",
+                            "networkId",
+                            "domain",
+                            "itemType"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "item_network": {
+                                    "type": "string"
+                                  },
+                                  "item_domain": {
+                                    "type": "string"
+                                  },
+                                  "item_type": {
+                                    "type": "string"
+                                  },
+                                  "item_id": {
+                                    "type": "string"
+                                  },
+                                  "item_state": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  },
+                                  "item_locations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "lat": {
+                                          "type": "number"
+                                        },
+                                        "lng": {
+                                          "type": "number"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "lat",
+                                        "lng"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_instance_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "item_schema_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "created_at": {
+                                    "type": "string"
+                                  },
+                                  "updated_at": {
+                                    "type": "string"
+                                  },
+                                  "created_by": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "lifecycle_status": {
+                                    "type": "string"
+                                  },
+                                  "score": {
+                                    "type": "number"
+                                  },
+                                  "distanceMeters": {
+                                    "type": "number"
+                                  },
+                                  "action": {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string"
+                                      },
+                                      "created_at": {
+                                        "type": "string"
+                                      },
+                                      "updated_at": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "status",
+                                      "created_at",
+                                      "updated_at"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "exchange_id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "item_network",
+                                  "item_domain",
+                                  "item_type",
+                                  "item_id",
+                                  "item_state",
+                                  "item_locations",
+                                  "item_instance_url",
+                                  "item_schema_url",
+                                  "created_at",
+                                  "updated_at",
+                                  "created_by",
+                                  "lifecycle_status"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "meta": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "number"
+                                },
+                                "limit": {
+                                  "type": "number"
+                                },
+                                "offset": {
+                                  "type": "number"
+                                },
+                                "sort_applied": {
+                                  "type": "string",
+                                  "enum": [
+                                    "relevance",
+                                    "newest",
+                                    "nearest"
+                                  ]
+                                },
+                                "totalLocal": {
+                                  "type": "number"
+                                },
+                                "totalOther": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "limit",
+                                "offset",
+                                "sort_applied"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "resolvedLocation": {
+                              "type": "object",
+                              "properties": {
+                                "input": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "point": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": [
+                                        "Point"
+                                      ]
+                                    },
+                                    "coordinates": {
+                                      "type": "array",
+                                      "items": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ]
+                                      },
+                                      "minItems": 2,
+                                      "maxItems": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "coordinates"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "precision": {
+                                  "type": "string",
+                                  "enum": [
+                                    "postal_code",
+                                    "locality",
+                                    "city",
+                                    "district"
+                                  ]
+                                },
+                                "radiusMeters": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "input",
+                                "label",
+                                "point",
+                                "precision",
+                                "radiusMeters"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "meta"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "context",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "context": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "default": "1.0.0",
+                              "type": "string"
+                            },
+                            "messageId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "timestamp": {
+                              "type": "string"
+                            },
+                            "networkId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "itemType": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "messageId",
+                            "networkId",
+                            "domain",
+                            "itemType"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "item_network": {
+                                    "type": "string"
+                                  },
+                                  "item_domain": {
+                                    "type": "string"
+                                  },
+                                  "item_type": {
+                                    "type": "string"
+                                  },
+                                  "item_id": {
+                                    "type": "string"
+                                  },
+                                  "item_state": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  },
+                                  "item_locations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "lat": {
+                                          "type": "number"
+                                        },
+                                        "lng": {
+                                          "type": "number"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "lat",
+                                        "lng"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_instance_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "item_schema_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "created_at": {
+                                    "type": "string"
+                                  },
+                                  "updated_at": {
+                                    "type": "string"
+                                  },
+                                  "lifecycle_status": {
+                                    "type": "string"
+                                  },
+                                  "exchange_id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "item_network",
+                                  "item_domain",
+                                  "item_type",
+                                  "item_id",
+                                  "item_state",
+                                  "item_locations",
+                                  "item_instance_url",
+                                  "item_schema_url",
+                                  "created_at",
+                                  "updated_at",
+                                  "lifecycle_status",
+                                  "exchange_id"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "meta": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "number"
+                                },
+                                "limit": {
+                                  "type": "number"
+                                },
+                                "offset": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "limit",
+                                "offset"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "meta"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "context",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
                 }
               }
             }
@@ -848,7 +2552,7 @@
         "tags": [
           "search"
         ],
-        "description": "Same search as POST /v1/search, but the body is a FLAT object whose keys are dot-delimited canonical paths (a numeric segment is an array index) and whose values may all be strings. Leaves are JSON-parsed to restore real types, then validated against the canonical schema. Numeric-looking filter values are parsed as numbers; send a JSON-quoted string (e.g. \"\\\"560001\\\"\") to keep one a string.",
+        "description": "Same search as POST /v1/discover, but the body is a FLAT object whose keys are dot-delimited canonical paths (a numeric segment is an array index) and whose values may all be strings. Leaves are JSON-parsed to restore real types, then validated against the canonical schema. Numeric-looking filter values are parsed as numbers; send a JSON-quoted string (e.g. \"\\\"560001\\\"\") to keep one a string. Deprecated: use the /v1/discover path.",
         "requestBody": {
           "required": true,
           "content": {
@@ -860,6 +2564,7 @@
             }
           }
         },
+        "deprecated": true,
         "security": [
           {
             "apiKeyAuth": []
@@ -871,124 +2576,98 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "context": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "version": {
-                          "default": "1.0.0",
-                          "type": "string"
+                        "context": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "default": "1.0.0",
+                              "type": "string"
+                            },
+                            "messageId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "timestamp": {
+                              "type": "string"
+                            },
+                            "networkId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "itemType": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "messageId",
+                            "networkId",
+                            "domain",
+                            "itemType"
+                          ],
+                          "additionalProperties": false
                         },
-                        "messageId": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "timestamp": {
-                          "type": "string"
-                        },
-                        "networkId": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "domain": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "itemType": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "version",
-                        "messageId",
-                        "networkId",
-                        "domain",
-                        "itemType"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "message": {
-                      "type": "object",
-                      "properties": {
-                        "items": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "item_network": {
-                                "type": "string"
-                              },
-                              "item_domain": {
-                                "type": "string"
-                              },
-                              "item_type": {
-                                "type": "string"
-                              },
-                              "item_id": {
-                                "type": "string"
-                              },
-                              "item_state": {
-                                "type": "object",
-                                "additionalProperties": {}
-                              },
-                              "item_locations": {
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "lat": {
-                                      "type": "number"
-                                    },
-                                    "lng": {
-                                      "type": "number"
-                                    },
-                                    "label": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "lat",
-                                    "lng"
-                                  ],
-                                  "additionalProperties": false
-                                }
-                              },
-                              "item_instance_url": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "item_schema_url": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "created_at": {
-                                "type": "string"
-                              },
-                              "updated_at": {
-                                "type": "string"
-                              },
-                              "created_by": {
-                                "nullable": true,
-                                "type": "string"
-                              },
-                              "lifecycle_status": {
-                                "type": "string"
-                              },
-                              "score": {
-                                "type": "number"
-                              },
-                              "distanceMeters": {
-                                "type": "number"
-                              },
-                              "action": {
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
                                 "type": "object",
                                 "properties": {
-                                  "type": {
+                                  "item_network": {
                                     "type": "string"
                                   },
-                                  "status": {
+                                  "item_domain": {
+                                    "type": "string"
+                                  },
+                                  "item_type": {
+                                    "type": "string"
+                                  },
+                                  "item_id": {
+                                    "type": "string"
+                                  },
+                                  "item_state": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  },
+                                  "item_locations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "lat": {
+                                          "type": "number"
+                                        },
+                                        "lng": {
+                                          "type": "number"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "lat",
+                                        "lng"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_instance_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "item_schema_url": {
+                                    "nullable": true,
                                     "type": "string"
                                   },
                                   "created_at": {
@@ -996,138 +2675,334 @@
                                   },
                                   "updated_at": {
                                     "type": "string"
+                                  },
+                                  "created_by": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "lifecycle_status": {
+                                    "type": "string"
+                                  },
+                                  "score": {
+                                    "type": "number"
+                                  },
+                                  "distanceMeters": {
+                                    "type": "number"
+                                  },
+                                  "action": {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string"
+                                      },
+                                      "created_at": {
+                                        "type": "string"
+                                      },
+                                      "updated_at": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "status",
+                                      "created_at",
+                                      "updated_at"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "exchange_id": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
-                                  "type",
-                                  "status",
+                                  "item_network",
+                                  "item_domain",
+                                  "item_type",
+                                  "item_id",
+                                  "item_state",
+                                  "item_locations",
+                                  "item_instance_url",
+                                  "item_schema_url",
                                   "created_at",
-                                  "updated_at"
+                                  "updated_at",
+                                  "created_by",
+                                  "lifecycle_status"
                                 ],
                                 "additionalProperties": false
                               }
                             },
-                            "required": [
-                              "item_network",
-                              "item_domain",
-                              "item_type",
-                              "item_id",
-                              "item_state",
-                              "item_locations",
-                              "item_instance_url",
-                              "item_schema_url",
-                              "created_at",
-                              "updated_at",
-                              "created_by",
-                              "lifecycle_status"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "meta": {
-                          "type": "object",
-                          "properties": {
-                            "total": {
-                              "type": "number"
-                            },
-                            "limit": {
-                              "type": "number"
-                            },
-                            "offset": {
-                              "type": "number"
-                            },
-                            "sort_applied": {
-                              "type": "string",
-                              "enum": [
-                                "relevance",
-                                "newest",
-                                "nearest"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "total",
-                            "limit",
-                            "offset",
-                            "sort_applied"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "resolvedLocation": {
-                          "type": "object",
-                          "properties": {
-                            "input": {
-                              "type": "string"
-                            },
-                            "label": {
-                              "type": "string"
-                            },
-                            "point": {
+                            "meta": {
                               "type": "object",
                               "properties": {
-                                "type": {
+                                "total": {
+                                  "type": "number"
+                                },
+                                "limit": {
+                                  "type": "number"
+                                },
+                                "offset": {
+                                  "type": "number"
+                                },
+                                "sort_applied": {
                                   "type": "string",
                                   "enum": [
-                                    "Point"
+                                    "relevance",
+                                    "newest",
+                                    "nearest"
                                   ]
                                 },
-                                "coordinates": {
-                                  "type": "array",
-                                  "items": {
-                                    "anyOf": [
-                                      {
-                                        "type": "number"
-                                      },
-                                      {
-                                        "type": "number"
-                                      }
-                                    ]
-                                  },
-                                  "minItems": 2,
-                                  "maxItems": 2
+                                "totalLocal": {
+                                  "type": "number"
+                                },
+                                "totalOther": {
+                                  "type": "number"
                                 }
                               },
                               "required": [
-                                "type",
-                                "coordinates"
+                                "total",
+                                "limit",
+                                "offset",
+                                "sort_applied"
                               ],
                               "additionalProperties": false
                             },
-                            "precision": {
-                              "type": "string",
-                              "enum": [
-                                "postal_code",
-                                "locality",
-                                "city",
-                                "district"
-                              ]
-                            },
-                            "radiusMeters": {
-                              "type": "number"
+                            "resolvedLocation": {
+                              "type": "object",
+                              "properties": {
+                                "input": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "point": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": [
+                                        "Point"
+                                      ]
+                                    },
+                                    "coordinates": {
+                                      "type": "array",
+                                      "items": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "number"
+                                          }
+                                        ]
+                                      },
+                                      "minItems": 2,
+                                      "maxItems": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "coordinates"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "precision": {
+                                  "type": "string",
+                                  "enum": [
+                                    "postal_code",
+                                    "locality",
+                                    "city",
+                                    "district"
+                                  ]
+                                },
+                                "radiusMeters": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "input",
+                                "label",
+                                "point",
+                                "precision",
+                                "radiusMeters"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
-                            "input",
-                            "label",
-                            "point",
-                            "precision",
-                            "radiusMeters"
+                            "items",
+                            "meta"
                           ],
                           "additionalProperties": false
                         }
                       },
                       "required": [
-                        "items",
-                        "meta"
+                        "context",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "context": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "default": "1.0.0",
+                              "type": "string"
+                            },
+                            "messageId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "timestamp": {
+                              "type": "string"
+                            },
+                            "networkId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "domain": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "itemType": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "messageId",
+                            "networkId",
+                            "domain",
+                            "itemType"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "message": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "item_network": {
+                                    "type": "string"
+                                  },
+                                  "item_domain": {
+                                    "type": "string"
+                                  },
+                                  "item_type": {
+                                    "type": "string"
+                                  },
+                                  "item_id": {
+                                    "type": "string"
+                                  },
+                                  "item_state": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                  },
+                                  "item_locations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "lat": {
+                                          "type": "number"
+                                        },
+                                        "lng": {
+                                          "type": "number"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "lat",
+                                        "lng"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "item_instance_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "item_schema_url": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "created_at": {
+                                    "type": "string"
+                                  },
+                                  "updated_at": {
+                                    "type": "string"
+                                  },
+                                  "lifecycle_status": {
+                                    "type": "string"
+                                  },
+                                  "exchange_id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "item_network",
+                                  "item_domain",
+                                  "item_type",
+                                  "item_id",
+                                  "item_state",
+                                  "item_locations",
+                                  "item_instance_url",
+                                  "item_schema_url",
+                                  "created_at",
+                                  "updated_at",
+                                  "lifecycle_status",
+                                  "exchange_id"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "meta": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "number"
+                                },
+                                "limit": {
+                                  "type": "number"
+                                },
+                                "offset": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "total",
+                                "limit",
+                                "offset"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "meta"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "context",
+                        "message"
                       ],
                       "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "context",
-                    "message"
-                  ],
-                  "additionalProperties": false
+                  ]
                 }
               }
             }
@@ -1470,6 +3345,405 @@
             }
           },
           "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/publish": {
+      "post": {
+        "summary": "Store a page of records copied from another exchange (Exchange Adapter only)",
+        "tags": [
+          "exchange"
+        ],
+        "description": "Each record is kept to its public fields and stored with expires_at = now + ttlSeconds; new or changed records are queued for indexing. With complete=true (the run's last page), records of that exchange and scope not refreshed by this syncRunId are deleted.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sourceExchangeId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "syncRunId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                  },
+                  "ttlSeconds": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 2592000
+                  },
+                  "scope": {
+                    "type": "object",
+                    "properties": {
+                      "item_network": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "item_domain": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "item_type": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "item_network",
+                      "item_domain",
+                      "item_type"
+                    ]
+                  },
+                  "records": {
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "item_network": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "item_domain": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "item_type": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "item_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                        },
+                        "item_state": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        },
+                        "item_locations": {
+                          "default": [],
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "lat": {
+                                "type": "number"
+                              },
+                              "lng": {
+                                "type": "number"
+                              },
+                              "label": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "lat",
+                              "lng"
+                            ]
+                          }
+                        },
+                        "item_instance_url": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "item_schema_url": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "created_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "updated_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "lifecycle_status": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "item_network",
+                        "item_domain",
+                        "item_type",
+                        "item_id",
+                        "item_state",
+                        "item_instance_url",
+                        "item_schema_url",
+                        "created_at",
+                        "updated_at",
+                        "lifecycle_status"
+                      ]
+                    }
+                  },
+                  "complete": {
+                    "default": false,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "sourceExchangeId",
+                  "syncRunId",
+                  "ttlSeconds",
+                  "scope",
+                  "records"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "unchanged": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "deleted": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "rejected": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "item_id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "item_id",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "accepted",
+                    "unchanged",
+                    "deleted",
+                    "rejected"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/exchanges/{exchangeId}/records": {
+      "delete": {
+        "summary": "Delete every record copied from one exchange (Exchange Adapter only)",
+        "tags": [
+          "exchange"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "exchangeId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "deleted"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
             "description": "Default Response",
             "content": {
               "application/json": {

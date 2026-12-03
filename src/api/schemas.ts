@@ -173,6 +173,9 @@ const IntentFieldsSchema = z.object({
   include_action: z.boolean().optional(),
   created_at: DateRangeSchema.optional(),
   updated_at: DateRangeSchema.optional(),
+  // With exchange enabled, results include records copied from other exchanges
+  // unless this is false. Inside intent so cacheKey() covers it.
+  includeOtherExchanges: z.boolean().optional(),
 });
 
 type IntentFields = z.infer<typeof IntentFieldsSchema>;
@@ -250,9 +253,15 @@ export const PaginationSchema = z.object({
   offset: z.number().int().min(0).default(0),
 }).default({ limit: 20, offset: 0 });
 
+// `sync`: this exchange's shareable records for another exchange to copy
+// (Exchange Adapter only). It ignores the intent and pages in a stable order.
+export const DiscoverScopeSchema = z.object({
+  purpose: z.enum(['user', 'sync']).default('user'),
+});
+
 export const SearchRequestSchema = z.object({
   context: ContextSchema,
-  message: z.object({ intent: IntentSchema, pagination: PaginationSchema }),
+  message: z.object({ intent: IntentSchema, pagination: PaginationSchema, scope: DiscoverScopeSchema.optional() }),
 });
 export type SearchRequest = z.infer<typeof SearchRequestSchema>;
 
@@ -283,6 +292,8 @@ export const ItemResultSchema = z.object({
   score: z.number().optional(),
   distanceMeters: z.number().optional(),
   action: ItemActionSchema.optional(),
+  // With exchange enabled: the exchange that holds the record.
+  exchange_id: z.string().optional(),
 });
 
 export const SearchResponseSchema = z.object({
@@ -295,12 +306,31 @@ export const SearchResponseSchema = z.object({
       offset: z.number(),
       // The order actually applied, after any degradation or inference.
       sort_applied: SortModeSchema,
+      // With exchange enabled: how many of `total` are local records and copies.
+      totalLocal: z.number().optional(),
+      totalOther: z.number().optional(),
     }),
     // Present only when the request carried a spatial address.
     resolvedLocation: ResolvedLocationSchema.optional(),
   }),
 });
 export type SearchResponse = z.infer<typeof SearchResponseSchema>;
+
+// A shared record: public fields only, no owner.
+export const SyncItemSchema = ItemResultSchema.pick({
+  item_network: true, item_domain: true, item_type: true, item_id: true,
+  item_state: true, item_locations: true, item_instance_url: true, item_schema_url: true,
+  created_at: true, updated_at: true, lifecycle_status: true,
+}).extend({ exchange_id: z.string() });
+
+export const SyncResponseSchema = z.object({
+  context: ContextSchema,
+  message: z.object({
+    items: z.array(SyncItemSchema),
+    meta: z.object({ total: z.number(), limit: z.number(), offset: z.number() }),
+  }),
+});
+export type SyncResponse = z.infer<typeof SyncResponseSchema>;
 
 // A reference to one indexed item (its composite PK). `network` is per ref
 // because source and target may be in different networks, gated by the

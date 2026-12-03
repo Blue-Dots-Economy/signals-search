@@ -1,0 +1,163 @@
+import type { Sql } from 'postgres';
+import type { Redis } from 'ioredis';
+import type { NetworkRegistry } from '../config/network_registry.js';
+import type { ItemLocation } from '../db/item_search_repo.js';
+import { cacheKey } from '../api/result_cache.js';
+import { publicState } from './shareable.js';
+
+export type Scope = { item_network: string; item_domain: string; item_type: string };
+
+export type PublishRecord = Scope & {
+  item_id: string;
+  item_state: Record<string, unknown>;
+  item_locations: ItemLocation[];
+  item_instance_url: string;
+  item_schema_url: string;
+  created_at: string;
+  updated_at: string;
+  lifecycle_status: string;
+};
+
+export type PublishInput = {
+  sourceExchangeId: string;
+  syncRunId: string;
+  ttlSeconds: number;
+  scope: Scope;
+  records: PublishRecord[];
+  complete: boolean;
+};
+
+export type PublishResult = {
+  accepted: number;
+  unchanged: number;
+  deleted: number;
+  rejected: { item_id: string; reason: string }[];
+};
+
+export type PublishDeps = { sql: Sql; redis: Redis; registry: NetworkRegistry; stream: string };
+
+/** Redis key holding when a sync run's first page arrived (epoch seconds, DB clock). */
+export function runStartKey(exchangeId: string, syncRunId: string): string {
+  return `exchange:sync-run:${exchangeId}:${syncRunId}`;
+}
+
+// A run's marker outlives the run; a day is longer than any full pull.
+const RUN_MARKER_TTL_SECONDS = 86_400;
+
+function sameScope(r: Scope, s: Scope): boolean {
+  return r.item_network === s.item_network && r.item_domain === s.item_domain && r.item_type === s.item_type;
+}
+
+/** What a copy's index derives from, plus the source version: a record whose
+ *  signature is unchanged is not queued again. */
+function signature(r: { item_state: unknown; item_locations: unknown; lifecycle_status: string; updated_at: string | Date }): string {
+  return cacheKey({
+    s: r.item_state, l: r.item_locations, c: r.lifecycle_status,
+    u: new Date(r.updated_at).getTime(),
+  });
+}
+
+/**
+ * Stores one page of records copied from another exchange. Each record is kept
+ * to its public fields, upserted with `expires_at = now() + ttlSeconds`, and
+ * queued for indexing only when new or changed. With `complete`, the run's last
+ * page, rows of that exchange and scope that this run did not refresh are deleted.
+ * The caller has checked that the scope is served here.
+ */
+export async function publishRecords(deps: PublishDeps, input: PublishInput): Promise<PublishResult> {
+  const { sql, redis, registry, stream } = deps;
+  const { sourceExchangeId: exchangeId, scope, ttlSeconds } = input;
+  const schema = registry.itemSchema(scope.item_network, scope.item_domain, scope.item_type);
+  const result: PublishResult = { accepted: 0, unchanged: 0, deleted: 0, rejected: [] };
+
+  const [{ now }] = await sql<{ now: string }[]>`SELECT extract(epoch FROM now())::text AS now`;
+  await redis.set(runStartKey(exchangeId, input.syncRunId), now, 'EX', ttlSeconds + RUN_MARKER_TTL_SECONDS, 'NX');
+
+  const valid: PublishRecord[] = [];
+  for (const r of input.records) {
+    if (!sameScope(r, scope)) {
+      result.rejected.push({ item_id: r.item_id, reason: 'OUT_OF_SCOPE' });
+    } else if (r.lifecycle_status !== 'live') {
+      result.rejected.push({ item_id: r.item_id, reason: 'NOT_LIVE' });
+    } else {
+      valid.push({ ...r, item_state: publicState(r.item_state, schema) ?? {} });
+    }
+  }
+
+  const changed: string[] = [];
+  await sql.begin(async (tx) => {
+    const ids = valid.map((r) => r.item_id);
+    const held = ids.length === 0 ? [] : await tx<{ item_id: string; item_state: unknown; item_locations: unknown; lifecycle_status: string; updated_at: Date }[]>`
+      SELECT item_id::text AS item_id, item_state, item_locations, lifecycle_status, updated_at
+      FROM exchange_items
+      WHERE exchange_id = ${exchangeId} AND item_network = ${scope.item_network}
+        AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
+        AND item_id = ANY(${ids}::uuid[])`;
+    const heldSig = new Map(held.map((h) => [h.item_id, signature(h)]));
+
+    for (const r of valid) {
+      await tx`
+        INSERT INTO exchange_items
+          (exchange_id, item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url,
+           item_state, item_locations, lifecycle_status, created_at, updated_at, expires_at)
+        VALUES (
+          ${exchangeId}, ${r.item_network}, ${r.item_domain}, ${r.item_type}, ${r.item_id},
+          ${r.item_instance_url}, ${r.item_schema_url},
+          ${tx.json(r.item_state as Parameters<typeof tx.json>[0])},
+          ${tx.json(r.item_locations as unknown as Parameters<typeof tx.json>[0])},
+          ${r.lifecycle_status}, ${r.created_at}, ${r.updated_at},
+          now() + make_interval(secs => ${ttlSeconds}))
+        ON CONFLICT (exchange_id, item_network, item_domain, item_type, item_id) DO UPDATE SET
+          item_instance_url = EXCLUDED.item_instance_url,
+          item_schema_url = EXCLUDED.item_schema_url,
+          item_state = EXCLUDED.item_state,
+          item_locations = EXCLUDED.item_locations,
+          lifecycle_status = EXCLUDED.lifecycle_status,
+          created_at = EXCLUDED.created_at,
+          updated_at = EXCLUDED.updated_at,
+          expires_at = EXCLUDED.expires_at`;
+      if (heldSig.get(r.item_id) === signature(r)) {
+        result.unchanged++;
+      } else {
+        changed.push(r.item_id);
+        result.accepted++;
+      }
+    }
+
+    if (input.complete) {
+      const start = await redis.get(runStartKey(exchangeId, input.syncRunId));
+      // Without the run's start no row can be told apart as not refreshed; the
+      // rows lapse at expires_at instead.
+      if (start !== null) {
+        const gone = await tx<{ item_id: string }[]>`
+          DELETE FROM exchange_items
+          WHERE exchange_id = ${exchangeId} AND item_network = ${scope.item_network}
+            AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
+            AND expires_at < to_timestamp(${start}::numeric) + make_interval(secs => ${ttlSeconds})
+          RETURNING item_id::text AS item_id`;
+        if (gone.length > 0) {
+          await tx`
+            DELETE FROM exchange_item_search
+            WHERE exchange_id = ${exchangeId} AND item_network = ${scope.item_network}
+              AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
+              AND item_id = ANY(${gone.map((g) => g.item_id)}::uuid[])`;
+        }
+        result.deleted = gone.length;
+      }
+    }
+  });
+
+  // Queued after commit, so the worker never reads a row that was rolled back.
+  // A lost event is caught by the copy sweep.
+  const occurredAt = new Date().toISOString();
+  for (const id of changed) {
+    await redis.xadd(
+      stream, '*',
+      'exchange_id', exchangeId,
+      'item_network', scope.item_network, 'item_domain', scope.item_domain, 'item_type', scope.item_type,
+      'item_id', id, 'op', 'upsert', 'occurred_at', occurredAt,
+    );
+  }
+  if (input.complete) await redis.del(runStartKey(exchangeId, input.syncRunId));
+  return result;
+}

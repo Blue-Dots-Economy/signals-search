@@ -1,7 +1,11 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { ApiDeps } from './server.js';
-import { SearchRequestSchema, FlatSearchRequestSchema, SearchResponseSchema, ErrorSchema, type SearchRequest, type SearchResponse, type SortMode } from './schemas.js';
+import { SearchRequestSchema, FlatSearchRequestSchema, SearchResponseSchema, SyncResponseSchema, ErrorSchema, type SearchRequest, type SearchResponse, type SortMode } from './schemas.js';
+import { z } from 'zod';
+import { syncPage } from '../db/exchange_sync_query.js';
+import { publicState } from '../exchange/shareable.js';
+import type { Caller } from './auth.js';
 import { authenticateApiKey } from './auth.js';
 import { searchItems, type ActionFilter, type ActionMatch, type FilterClause } from '../db/search_query.js';
 import type { MetricBucket, NetworkRegistry } from '../config/network_registry.js';
@@ -95,9 +99,54 @@ function geocoderUnavailable(reply: FastifyReply): FastifyReply {
 
 // Single execution path for /v1/search and /v1/search/flat; the routes differ
 // only in how they parse the body into a SearchRequest.
-async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest): Promise<FastifyReply> {
+/**
+ * `scope.purpose: sync`: one page of this exchange's live records of the context
+ * scope, for the Exchange Adapter to send to another exchange. Each record is
+ * reduced to public fields; profiles in an age-gated domain are shared only for
+ * owners known to be over 18. Never cached.
+ */
+async function runSync(reply: FastifyReply, deps: ApiDeps, body: SearchRequest, caller: Caller): Promise<FastifyReply> {
   const { context, message } = body;
   const { networkId, domain, itemType } = context;
+  if (!deps.exchange) {
+    return reply.code(404).send({ error: 'EXCHANGE_NOT_ENABLED', message: 'sync needs EXCHANGE_ENABLED=true' });
+  }
+  if (caller.userId !== deps.exchange.adapterUserId) {
+    return reply.code(403).send({ error: 'FORBIDDEN_CALLER', message: 'only the Exchange Adapter may sync' });
+  }
+  const schema = deps.registry.itemSchema(networkId, domain, itemType);
+  if (!schema) {
+    return reply.code(404).send({ error: 'UNSERVED_DOMAIN', message: `${networkId}/${domain}/${itemType} not served` });
+  }
+  const { limit, offset } = message.pagination;
+  const { rows, total } = await syncPage(deps.sql, {
+    item_network: networkId, item_domain: domain, item_type: itemType,
+    ageGated: deps.registry.guardianConsentRequired(networkId, domain),
+    limit, offset,
+  });
+  const exchangeId = deps.exchange.exchangeId;
+  return reply.code(200).send({
+    context,
+    message: {
+      items: rows.map((r) => ({
+        item_network: r.item_network, item_domain: r.item_domain, item_type: r.item_type, item_id: r.item_id,
+        item_state: publicState(r.item_state, schema) ?? {},
+        item_locations: r.item_locations ?? [],
+        item_instance_url: r.item_instance_url, item_schema_url: r.item_schema_url,
+        created_at: r.created_at.toISOString(), updated_at: r.updated_at.toISOString(),
+        lifecycle_status: r.lifecycle_status,
+        exchange_id: exchangeId,
+      })),
+      meta: { total, limit, offset },
+    },
+  });
+}
+
+async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest, caller: Caller): Promise<FastifyReply> {
+  const { context, message } = body;
+  const { networkId, domain, itemType } = context;
+
+  if (message.scope?.purpose === 'sync') return runSync(reply, deps, body, caller);
 
   if (!deps.registry.hasDomain(networkId, domain)) {
     return reply.code(404).send({ error: 'UNSERVED_DOMAIN', message: `${networkId}/${domain} not served` });
@@ -115,13 +164,25 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
     // anchor inside the caller's network; a cross-network anchor would be an
     // authz hole. Domain and type are not scoped because the anchor may belong
     // to another domain; the interaction matrix below authorizes that.
-    const rows = await deps.sql<{ item_domain: string; embedding: string | null; lat: number | null; lng: number | null }[]>`
+    let rows = await deps.sql<{ item_domain: string; embedding: string | null; lat: number | null; lng: number | null }[]>`
       SELECT item_domain, embedding::text AS embedding,
              ST_Y(ST_GeometryN(geo::geometry, 1)) AS lat,
              ST_X(ST_GeometryN(geo::geometry, 1)) AS lng
       FROM item_search
       WHERE item_network = ${networkId} AND item_id = ${message.intent.item.id}
       LIMIT 1`;
+    // With exchange enabled, an anchor may also be a copy (copies have stored
+    // vectors too). Same network scoping; an expired copy is not an anchor.
+    if (rows.length === 0 && deps.exchange) {
+      rows = await deps.sql<{ item_domain: string; embedding: string | null; lat: number | null; lng: number | null }[]>`
+        SELECT s.item_domain, s.embedding::text AS embedding,
+               ST_Y(ST_GeometryN(s.geo::geometry, 1)) AS lat,
+               ST_X(ST_GeometryN(s.geo::geometry, 1)) AS lng
+        FROM exchange_item_search s
+        JOIN exchange_items e USING (exchange_id, item_network, item_domain, item_type, item_id)
+        WHERE s.item_network = ${networkId} AND s.item_id = ${message.intent.item.id} AND e.expires_at > now()
+        LIMIT 1`;
+    }
     if (rows.length === 0 || !rows[0].embedding) {
       return reply.code(404).send({ error: 'ANCHOR_NOT_FOUND', message: 'anchor item not indexed' });
     }
@@ -249,7 +310,14 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
   // centre inside search_query. `sort` is forwarded only when the caller sent
   // one, so an absent sort keeps the inferred ordering.
   const requestedSort = message.intent.sort;
-  const { rows, total } = await searchItems(deps.sql, {
+  const exchange = deps.exchange
+    ? {
+        localExchangeId: deps.exchange.exchangeId,
+        includeOthers: message.intent.includeOtherExchanges !== false,
+        order: deps.resultOrder ?? 'merged',
+      }
+    : undefined;
+  const { rows, total, totalLocal, totalOther } = await searchItems(deps.sql, {
     item_network: networkId, item_domain: domain, item_type: itemType,
     queryVector,
     spatial: spatialParam,
@@ -274,6 +342,7 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
     action,
     limit: willRerank ? topN : pagination.limit,
     offset: willRerank ? 0 : pagination.offset,
+    exchange,
   });
 
   let ordered = rows;
@@ -300,8 +369,12 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
         ...(r.score != null ? { score: Number(r.score.toFixed(4)) } : {}),
         ...(r.distanceMeters != null ? { distanceMeters: Math.round(r.distanceMeters) } : {}),
         ...(r.action ? { action: r.action } : {}),
+        ...(exchange ? { exchange_id: r.exchange_id ?? exchange.localExchangeId } : {}),
       })),
-      meta: { total, limit: pagination.limit, offset: pagination.offset, sort_applied: sortApplied },
+      meta: {
+        total, limit: pagination.limit, offset: pagination.offset, sort_applied: sortApplied,
+        ...(exchange ? { totalLocal: totalLocal ?? total, totalOther: totalOther ?? 0 } : {}),
+      },
       ...(resolvedLocation ? { resolvedLocation } : {}),
     },
   };
@@ -310,7 +383,7 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
 }
 
 const SEARCH_RESPONSES = {
-  200: SearchResponseSchema,
+  200: z.union([SearchResponseSchema, SyncResponseSchema]),
   400: ErrorSchema,
   401: ErrorSchema,
   403: ErrorSchema,
@@ -319,19 +392,31 @@ const SEARCH_RESPONSES = {
   503: ErrorSchema,
 } as const;
 
-async function requireApiKey(deps: ApiDeps, apiKey: string | undefined, reply: FastifyReply): Promise<boolean> {
+async function requireApiKey(deps: ApiDeps, apiKey: string | undefined, reply: FastifyReply): Promise<Caller | null> {
   const caller = await authenticateApiKey(deps.sql, apiKey);
   if (!caller) {
     await reply.code(401).send({ error: 'UNAUTHORIZED', message: 'valid x-api-key required' });
-    return false;
+    return null;
   }
-  return true;
+  return caller;
 }
 
+/** `/v1/discover` and `/v1/discover/flat` are the paths; `/v1/search` and
+ *  `/v1/search/flat` serve the same handlers, marked deprecated, until every
+ *  caller has moved. */
 export function registerSearchRoute(app: FastifyInstance, deps: ApiDeps): void {
-  app.withTypeProvider<ZodTypeProvider>().post('/v1/search', {
+  registerSearchPaths(app, deps, { path: '/v1/discover', deprecated: false });
+  registerSearchPaths(app, deps, { path: '/v1/search', deprecated: true });
+}
+
+function registerSearchPaths(
+  app: FastifyInstance, deps: ApiDeps, opts: { path: string; deprecated: boolean },
+): void {
+  const alias = opts.deprecated ? ' Deprecated: use the /v1/discover path.' : '';
+  app.withTypeProvider<ZodTypeProvider>().post(opts.path, {
     schema: {
       tags: ['search'],
+      deprecated: opts.deprecated,
       summary: 'Search items by meaning, location, and/or structured filters',
       description:
         'Beckn-aligned envelope. Provide any combination of textSearch, an anchor item.id, ' +
@@ -344,35 +429,38 @@ export function registerSearchRoute(app: FastifyInstance, deps: ApiDeps): void {
         'narrows results even when an anchor supplies the ranking vector. With an anchor, ' +
         'a filter with objType "action" filters on the anchor\'s latest action with each ' +
         'result, and include_action returns that action. created_at / updated_at filter ' +
-        'the item\'s own dates in epoch seconds.',
+        'the item\'s own dates in epoch seconds.' + alias,
       security: [{ apiKeyAuth: [] }],
       body: SearchRequestSchema,
       response: SEARCH_RESPONSES,
     },
   }, async (request, reply) => {
-    if (!(await requireApiKey(deps, request.headers['x-api-key'] as string | undefined, reply))) return reply;
-    return runSearch(reply, deps, request.body);
+    const caller = await requireApiKey(deps, request.headers['x-api-key'] as string | undefined, reply);
+    if (!caller) return reply;
+    return runSearch(reply, deps, request.body, caller);
   });
 
   // For callers that can only emit a one-level object of strings (e.g. Raya LLM
   // tools). The body is unflattened, then validated with SearchRequestSchema.
-  app.withTypeProvider<ZodTypeProvider>().post('/v1/search/flat', {
+  app.withTypeProvider<ZodTypeProvider>().post(`${opts.path}/flat`, {
     schema: {
       tags: ['search'],
+      deprecated: opts.deprecated,
       summary: 'Flattened search for one-level-only tool integrations (e.g. Raya)',
       description:
-        'Same search as POST /v1/search, but the body is a FLAT object whose keys are ' +
+        'Same search as POST /v1/discover, but the body is a FLAT object whose keys are ' +
         'dot-delimited canonical paths (a numeric segment is an array index) and whose ' +
         'values may all be strings. Leaves are JSON-parsed to restore real types, then ' +
         'validated against the canonical schema. Numeric-looking filter values are parsed ' +
-        'as numbers; send a JSON-quoted string (e.g. "\\"560001\\"") to keep one a string.',
+        'as numbers; send a JSON-quoted string (e.g. "\\"560001\\"") to keep one a string.' + alias,
       security: [{ apiKeyAuth: [] }],
       // Permissive: validation happens after unflattening.
       body: FlatSearchRequestSchema,
       response: SEARCH_RESPONSES,
     },
   }, async (request, reply) => {
-    if (!(await requireApiKey(deps, request.headers['x-api-key'] as string | undefined, reply))) return reply;
+    const caller = await requireApiKey(deps, request.headers['x-api-key'] as string | undefined, reply);
+    if (!caller) return reply;
     // unflatten throws on malformed keys (e.g. {"a":"1","a.b":"2"}); map that to
     // the schema path's 400, never a 500.
     let nested: unknown;
@@ -390,6 +478,6 @@ export function registerSearchRoute(app: FastifyInstance, deps: ApiDeps): void {
         .join('; ');
       return reply.code(400).send({ error: 'VALIDATION_ERROR', message });
     }
-    return runSearch(reply, deps, parsed.data);
+    return runSearch(reply, deps, parsed.data, caller);
   });
 }

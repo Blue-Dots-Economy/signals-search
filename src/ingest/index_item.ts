@@ -1,6 +1,9 @@
 import type { Embedder } from '../embedding/provider.js';
 import type { VectorizeField } from '../config/vectorize_fields.js';
 import type { ItemSearchRepo, ItemLocation } from '../db/item_search_repo.js';
+
+/** What indexItem needs from an index table: item_search or exchange_item_search. */
+export type IndexRepo = Pick<ItemSearchRepo, 'getContentHash' | 'markSourceVersion' | 'upsert'>;
 import { serializeItemText, contentHash } from './serialize.js';
 
 export type SourceItem = {
@@ -26,7 +29,7 @@ export async function indexItem(args: {
   item: SourceItem;
   fields: VectorizeField[];
   embedder: Embedder;
-  repo: ItemSearchRepo;
+  repo: IndexRepo;
   modelVersion: string;
 }): Promise<IndexResult> {
   const { item, fields, embedder, repo, modelVersion } = args;

@@ -12,6 +12,13 @@ describe('NetworkRegistry', () => {
       { path: 'services_offered', weight: 1 },
     ]);
   });
+  it('reads guardian_consent_required per domain, failing closed when unknown', () => {
+    expect(reg.guardianConsentRequired('purple_dot', 'seeker')).toBe(true);
+    expect(reg.guardianConsentRequired('purple_dot', 'provider')).toBe(false);
+    expect(reg.guardianConsentRequired('purple_dot', 'aggregator')).toBe(true);
+    expect(reg.guardianConsentRequired('nope', 'seeker')).toBe(true);
+  });
+
   it('allows seeker -> provider per the actions matrix', () => {
     expect(reg.isInteractionAllowed('purple_dot', 'seeker', 'provider')).toBe(true);
   });

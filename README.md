@@ -224,6 +224,43 @@ Error responses:
 - `404 RELEVANCE_ITEMS_NOT_INDEXED` — either item is missing, not `live`, or has no embedding.
 - `409 RELEVANCE_NOT_COMPARABLE` — the items were embedded with different model versions (e.g. mid model migration), so cosine is meaningless.
 
+## Blue Dots Exchange — records from other exchanges
+
+`POST /v1/discover` and `/v1/discover/flat` are the search paths. `/v1/search` and `/v1/search/flat` serve the same handlers and are deprecated; they are removed once their callers have moved.
+
+With `EXCHANGE_ENABLED=true`, an exchange holds copies of other exchanges' shareable records and searches them like its own:
+
+```mermaid
+flowchart LR
+  pub["POST /v1/publish"] -->|records| ei[(exchange_items)]
+  pub -->|new or changed| q[(signals:exchange-item-events)]
+  q --> w[Worker: indexItem]
+  w --> eis[(exchange_item_search)]
+  d["POST /v1/discover"] --> is[(item_search)]
+  d --> eis
+```
+
+| Endpoint | Caller | What it does |
+|---|---|---|
+| `POST /v1/discover` | Any API key | Local records and copies, under the same filters, sorts and paging. Each result carries `exchange_id`; `meta` adds `totalLocal` and `totalOther`. `intent.includeOtherExchanges: false` leaves copies out. |
+| `POST /v1/discover`, `message.scope.purpose: sync` | Exchange Adapter only | One page of this exchange's live records of one type, in `item_id` order, public fields only, no owner. In a domain with `guardian_consent_required`, a profile is shared only when its owner's age is known and above 18. Copies are never shared on. |
+| `POST /v1/publish` | Exchange Adapter only | Stores a page of another exchange's records, kept to public fields, with `expires_at = now + ttlSeconds`; queues new or changed records for the worker. `complete: true` on the run's last page deletes that exchange's records of the scope the run did not refresh. |
+| `DELETE /v1/exchanges/:exchangeId/records` | Exchange Adapter only | Deletes every copy from one exchange |
+
+Copies follow the local indexing path: their own queue, the same `indexItem` (no embed when the content hash is unchanged), a sweep for lost events, and a worker job that deletes expired copies every `EXCHANGE_EXPIRY_INTERVAL_MS`. Expired copies are never returned.
+
+| Setting | Default | Use |
+|---|---|---|
+| `EXCHANGE_ENABLED` | `false` | Turns on everything in this section |
+| `EXCHANGE_ID` | - | This exchange's id; local results carry it as `exchange_id`. Required when enabled. |
+| `EXCHANGE_ADAPTER_USER_ID` | - | Owner of the Exchange Adapter's API key, the only caller of sync, publish and purge. Required when enabled. |
+| `DISCOVER_RESULT_ORDER` | `merged` | `merged`: one ranking over local records and copies; `own_first`: local results, then copies |
+| `EXCHANGE_INGEST_STREAM` | `signals:exchange-item-events` | Queue for copies; dead letters go to `<stream>:dlq` |
+| `EXCHANGE_PUBLISH_MAX_RECORDS` | `100` | Records per publish call |
+| `EXCHANGE_EXPIRY_INTERVAL_MS` | `300000` | How often expired copies are deleted |
+
+`exchange_items` and `exchange_item_search` are defined in Signals-DPG (migration `0021_exchange_items`), like `item_search`.
+
 ## Operations
 
 Both processes expose HTTP liveness/readiness probes and shut down gracefully on `SIGTERM`/`SIGINT`.
@@ -238,7 +275,7 @@ Both processes expose HTTP liveness/readiness probes and shut down gracefully on
 ## Scope
 
 **In V1:** local single-instance search, ingestion worker, query API, embedding abstraction, Redis caching.
-**Not in V1:** cross-instance/federated search, Beckn/NFH catalog subscription, learned re-rankers, fine-grained per-caller authorization.
+**Not in V1:** live cross-instance/federated search (records from other exchanges are copied, see Blue Dots Exchange), Beckn/NFH catalog subscription, learned re-rankers, fine-grained per-caller authorization.
 
 ## Design docs
 
@@ -256,7 +293,7 @@ pnpm test        # vitest + testcontainers (Docker required; first run builds a 
 pnpm typecheck
 pnpm build       # tsc -> dist/ (+ copies migration SQL)
 pnpm worker      # ingestion worker (DATABASE_URL, REDIS_URL, EMBEDDING_BASE_URL, NETWORK_CONFIG_PATH); also binds a health port on WORKER_HEALTH_PORT
-pnpm api         # query API on API_PORT (same env); serves POST /v1/search, /v1/search/flat, /v1/relevance and GET /health, /ready
+pnpm api         # query API on API_PORT (same env); serves POST /v1/discover, /v1/discover/flat (aliases /v1/search, /v1/search/flat), /v1/relevance, and with exchange on /v1/publish, DELETE /v1/exchanges/:id/records; GET /health, /ready
 ```
 
 Tests use Testcontainers; ensure Docker is running. The Postgres test image (`test/docker/Dockerfile.postgres`) bundles pgvector + PostGIS. See `.env.example` for all config. Note `RUN_MIGRATIONS` defaults to **off** — the worker assumes the `item_search` schema already exists (owned by Signals-DPG in prod) and fails fast if not; set `RUN_MIGRATIONS=true` for local/dev to apply the bundled migration.

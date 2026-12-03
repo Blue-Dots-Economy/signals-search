@@ -7,7 +7,7 @@ type Interaction = {
   from_network: string; from_domain: string; to_network: string; to_domain: string;
   metric_categories?: Partial<Record<MetricBucket, string[]>> | null;
 };
-type Domain = { id: string; item_schemas?: Record<string, ItemSchema> };
+type Domain = { id: string; item_schemas?: Record<string, ItemSchema>; guardian_consent_required?: boolean };
 type NetworkConfig = {
   id: string;
   domains?: Domain[];
@@ -36,6 +36,9 @@ function bucketStatuses(cfg: NetworkConfig | undefined, buckets: MetricBucket[])
 export type NetworkRegistry = {
   hasDomain(network: string, domain: string): boolean;
   itemSchema(network: string, domain: string, type: string): ItemSchema | undefined;
+  /** Whether minors in this domain need guardian consent; their records are not
+   *  shared with other exchanges. Unknown domain: true (fail closed). */
+  guardianConsentRequired(network: string, domain: string): boolean;
   vectorizeFields(network: string, domain: string, type: string): VectorizeField[];
   isInteractionAllowed(network: string, fromDomain: string, toDomain: string): boolean;
   // Cross-network variant for /v1/relevance: matches an interaction in the
@@ -65,6 +68,7 @@ export async function loadNetworkRegistry(path: string): Promise<NetworkRegistry
   return {
     hasDomain: (n, d) => Boolean(domain(n, d)),
     itemSchema: (n, d, t) => domain(n, d)?.item_schemas?.[t],
+    guardianConsentRequired: (n, d) => domain(n, d)?.guardian_consent_required ?? true,
     vectorizeFields(n, d, t) {
       const schema = domain(n, d)?.item_schemas?.[t];
       return schema ? resolveVectorizeFields(schema).fields : [];

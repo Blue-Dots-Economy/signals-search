@@ -10,6 +10,8 @@ const ItemEventSchema = z.object({
   item_id: z.string().min(1),
   op: z.enum(['upsert', 'delete']).default('upsert'),
   occurred_at: z.string().min(1),
+  // Set only on the exchange stream: the exchange holding the copied record.
+  exchange_id: z.string().min(1).optional(),
 });
 
 export type ItemEvent = z.infer<typeof ItemEventSchema>;

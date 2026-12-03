@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startPostgres, sqlClient } from '../../test/support/pg.js';
-import { runMigrations, assertSchemaReady } from './migrate.js';
+import { runMigrations, assertSchemaReady, assertExchangeSchemaReady } from './migrate.js';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 
 let pg: StartedPostgreSqlContainer;
@@ -30,6 +30,24 @@ describe('assertSchemaReady', () => {
       await expect(assertSchemaReady(url)).rejects.toThrow(/source_updated_at/i);
     } finally {
       await sql`ALTER TABLE item_search ADD COLUMN IF NOT EXISTS source_updated_at timestamptz`;
+      await sql.end();
+    }
+  });
+});
+
+describe('assertExchangeSchemaReady', () => {
+  it('resolves once the exchange tables exist', async () => {
+    await runMigrations(url);
+    await expect(assertExchangeSchemaReady(url)).resolves.toBeUndefined();
+  });
+
+  it('rejects with the migration name when an exchange table is missing', async () => {
+    const sql = sqlClient(url);
+    try {
+      await sql`ALTER TABLE exchange_item_search RENAME TO exchange_item_search_hidden`;
+      await expect(assertExchangeSchemaReady(url)).rejects.toThrow(/0021_exchange_items/);
+    } finally {
+      await sql`ALTER TABLE exchange_item_search_hidden RENAME TO exchange_item_search`;
       await sql.end();
     }
   });
