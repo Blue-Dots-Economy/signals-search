@@ -30,6 +30,10 @@ With an anchor (`intent.item.id`), a filter clause with `"objType": "action"` fi
 
 `intent.created_at` and `intent.updated_at` take `{ "gte", "lte" }` ranges in whole epoch seconds (UTC), inclusive, on the item's own dates. They work with or without an anchor.
 
+### Verification filter
+
+`intent.verified: true` returns only Verified profiles and `false` only the rest; leave it out for both. Each result carries `verification_status` (`pending` or `verified`), read from Signals' `items` table.
+
 ## How it works (one line)
 
 The Signals item write path enqueues changes to Redis → an **ingestion worker** embeds configured public attributes and upserts an `item_search` row (vector + geography) → an **API service** (`POST /v1/search`) applies hard filters, ranks by vector similarity in Postgres, and caches results in Redis.
@@ -154,7 +158,7 @@ Two guarantees worth stating outright: **live-only** — non-`live` items are ne
 - **Vectorize at write, rank at read.** Vectors are precomputed asynchronously; only the query is embedded at request time. No pairwise scores are stored.
 - **Similarity runs in Postgres** (pgvector HNSW + cosine) — no in-memory/FAISS layer.
 - **PII-safe.** Only public (non-`private`) attributes are vectorized; `item_private_state` is never decrypted for embedding; results return masked state.
-- **Full item in each result (#87).** A hit returns the whole item row — `item_id` + masked `item_state` plus `item_instance_url`, `item_schema_url`, `created_at`/`updated_at`, `created_by`, and `lifecycle_status` — so callers don't need a follow-up fetch to hydrate a result.
+- **Full item in each result (#87).** A hit returns the whole item row — `item_id` + masked `item_state` plus `item_instance_url`, `item_schema_url`, `created_at`/`updated_at`, `created_by`, `lifecycle_status` and `verification_status` — so callers don't need a follow-up fetch to hydrate a result.
 - **Live-only discovery.** Only `lifecycle_status = 'live'` items are returned.
 - **Authenticated.** `/v1/search` requires an API key, validated against Signals' existing key store.
 

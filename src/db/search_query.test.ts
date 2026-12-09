@@ -22,7 +22,7 @@ beforeAll(async () => {
   await sql`CREATE TABLE items (
     item_network text, item_domain text, item_type text, item_id uuid,
     item_state jsonb NOT NULL DEFAULT '{}', item_locations jsonb NOT NULL DEFAULT '[]',
-    lifecycle_status text NOT NULL DEFAULT 'live',
+    lifecycle_status text NOT NULL DEFAULT 'live',verification_status text NOT NULL DEFAULT 'pending',
     item_instance_url text, item_schema_url text,
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
     created_by text,
@@ -117,6 +117,22 @@ describe('searchItems', () => {
     // B has a null item_instance_url and created_by — nullable-field case.
     expect(b.item_instance_url).toBeNull();
     expect(b.created_by).toBeNull();
+  });
+  it('returns each row\'s verification_status and filters on it only when verified is set', async () => {
+    await sql`UPDATE items SET verification_status = 'verified' WHERE item_id = ${A}`;
+    try {
+      const all = await searchItems(sql, { ...base, queryVector: vec(1), filters: [], limit: 10, offset: 0 });
+      expect(all.total).toBe(2);
+      expect(Object.fromEntries(all.rows.map((r) => [r.item_id, r.verification_status]))).toEqual({ [A]: 'verified', [B]: 'pending' });
+      const onlyVerified = await searchItems(sql, { ...base, queryVector: vec(1), filters: [], verified: true, limit: 10, offset: 0 });
+      expect(onlyVerified.total).toBe(1);
+      expect(onlyVerified.rows.map((r) => r.item_id)).toEqual([A]);
+      const notVerified = await searchItems(sql, { ...base, queryVector: vec(1), filters: [], verified: false, limit: 10, offset: 0 });
+      expect(notVerified.total).toBe(1);
+      expect(notVerified.rows.map((r) => r.item_id)).toEqual([B]);
+    } finally {
+      await sql`UPDATE items SET verification_status = 'pending' WHERE item_id = ${A}`;
+    }
   });
   it('filters by a created_at range, inclusive on both bounds', async () => {
     const { rows, total } = await searchItems(sql, {

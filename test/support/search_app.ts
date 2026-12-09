@@ -52,7 +52,7 @@ export async function startSearchApp(opts: SearchAppOptions): Promise<SearchApp>
   await sql`CREATE TABLE items (
     item_network text, item_domain text, item_type text, item_id uuid,
     item_state jsonb NOT NULL DEFAULT '{}', item_locations jsonb NOT NULL DEFAULT '[]',
-    lifecycle_status text NOT NULL DEFAULT 'live',
+    lifecycle_status text NOT NULL DEFAULT 'live',verification_status text NOT NULL DEFAULT 'pending',
     item_instance_url text, item_schema_url text,
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
     created_by text,
