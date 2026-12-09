@@ -359,6 +359,9 @@
                               "coordinates"
                             ]
                           },
+                          "verified": {
+                            "type": "boolean"
+                          },
                           "include_action": {
                             "type": "boolean"
                           },
@@ -545,6 +548,13 @@
                               "lifecycle_status": {
                                 "type": "string"
                               },
+                              "verification_status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "verified"
+                                ]
+                              },
                               "score": {
                                 "type": "number"
                               },
@@ -588,7 +598,8 @@
                               "created_at",
                               "updated_at",
                               "created_by",
-                              "lifecycle_status"
+                              "lifecycle_status",
+                              "verification_status"
                             ],
                             "additionalProperties": false
                           }
@@ -976,6 +987,13 @@
                               "lifecycle_status": {
                                 "type": "string"
                               },
+                              "verification_status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "verified"
+                                ]
+                              },
                               "score": {
                                 "type": "number"
                               },
@@ -1019,7 +1037,8 @@
                               "created_at",
                               "updated_at",
                               "created_by",
-                              "lifecycle_status"
+                              "lifecycle_status",
+                              "verification_status"
                             ],
                             "additionalProperties": false
                           }

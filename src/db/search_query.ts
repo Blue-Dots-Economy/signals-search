@@ -49,6 +49,8 @@ export type SearchParams = {
   filters: FilterClause[];
   createdAt?: DateRange;
   updatedAt?: DateRange;
+  /** `true` keeps only Verified profiles; absent or `false` adds no condition. */
+  verified?: boolean;
   action?: ActionParams;
   limit: number;
   offset: number;
@@ -58,6 +60,7 @@ export type SearchRow = {
   item_state: Record<string, unknown>; item_locations: { lat: number; lng: number; label?: string }[];
   item_instance_url: string | null; item_schema_url: string | null;
   created_at: string; updated_at: string; created_by: string | null; lifecycle_status: string;
+  verification_status: 'pending' | 'verified';
   score?: number; distanceMeters?: number;
   action?: ItemAction;
 };
@@ -175,6 +178,7 @@ function buildWhere(sql: Sql, p: SearchParams): PendingQuery<Row[]> {
     sql`i.lifecycle_status = 'live'`,
     sql`s.item_network = ${p.item_network} AND s.item_domain = ${p.item_domain} AND s.item_type = ${p.item_type}`,
   ];
+  if (p.verified) conds.push(sql`i.verification_status = 'verified'`);
   for (const f of p.filters) conds.push(filterFragment(sql, f));
   if (p.createdAt) conds.push(dateRangeFragment(sql, sql`i.created_at`, p.createdAt));
   if (p.updatedAt) conds.push(dateRangeFragment(sql, sql`i.updated_at`, p.updatedAt));
@@ -301,6 +305,7 @@ export async function searchItems(sql: Sql, p: SearchParams): Promise<{ rows: Se
     item_state: Record<string, unknown>; item_locations: unknown;
     item_instance_url: string | null; item_schema_url: string | null;
     created_at: Date; updated_at: Date; created_by: string | null; lifecycle_status: string;
+    verification_status: 'pending' | 'verified';
     score: string | number | null; distanceMeters: string | number | null;
     action_type?: string | null; action_status?: string | null;
     action_created_at?: Date | null; action_updated_at?: Date | null;
@@ -309,7 +314,7 @@ export async function searchItems(sql: Sql, p: SearchParams): Promise<{ rows: Se
     SELECT s.item_network, s.item_domain, s.item_type, s.item_id::text AS item_id,
            i.item_state, i.item_locations,
            i.item_instance_url, i.item_schema_url,
-           i.created_at, i.updated_at, i.created_by, i.lifecycle_status,
+           i.created_at, i.updated_at, i.created_by, i.lifecycle_status, i.verification_status,
            ${scoreSel} AS score,
            ${distExpr} AS "distanceMeters"
            ${actionSel}
@@ -334,6 +339,7 @@ export async function searchItems(sql: Sql, p: SearchParams): Promise<{ rows: Se
     updated_at: r.updated_at.toISOString(),
     created_by: r.created_by,
     lifecycle_status: r.lifecycle_status,
+    verification_status: r.verification_status,
     score: r.score !== null && r.score !== undefined ? Number(r.score) : undefined,
     distanceMeters: r.distanceMeters !== null && r.distanceMeters !== undefined ? Number(r.distanceMeters) : undefined,
     action: r.action_type && r.action_status && r.action_created_at && r.action_updated_at

@@ -170,6 +170,7 @@ const IntentFieldsSchema = z.object({
   // elsewhere, requests differing only in `sort` would share a cache entry.
   sort: SortModeSchema.optional(),
   orderingCenter: OrderingCenterSchema.optional(),
+  verified: z.boolean().optional(),
   include_action: z.boolean().optional(),
   created_at: DateRangeSchema.optional(),
   updated_at: DateRangeSchema.optional(),
@@ -280,6 +281,7 @@ export const ItemResultSchema = z.object({
   updated_at: z.string(),
   created_by: z.string().nullable(),
   lifecycle_status: z.string(),
+  verification_status: z.enum(['pending', 'verified']),
   score: z.number().optional(),
   distanceMeters: z.number().optional(),
   action: ItemActionSchema.optional(),
