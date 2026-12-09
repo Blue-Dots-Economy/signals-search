@@ -118,7 +118,7 @@ describe('searchItems', () => {
     expect(b.item_instance_url).toBeNull();
     expect(b.created_by).toBeNull();
   });
-  it('returns each row\'s verification_status and filters on it only when verified is set', async () => {
+  it('returns each row\'s verification_status and filters on it only when verified is true', async () => {
     await sql`UPDATE items SET verification_status = 'verified' WHERE item_id = ${A}`;
     try {
       const all = await searchItems(sql, { ...base, queryVector: vec(1), filters: [], limit: 10, offset: 0 });
@@ -127,9 +127,8 @@ describe('searchItems', () => {
       const onlyVerified = await searchItems(sql, { ...base, queryVector: vec(1), filters: [], verified: true, limit: 10, offset: 0 });
       expect(onlyVerified.total).toBe(1);
       expect(onlyVerified.rows.map((r) => r.item_id)).toEqual([A]);
-      const notVerified = await searchItems(sql, { ...base, queryVector: vec(1), filters: [], verified: false, limit: 10, offset: 0 });
-      expect(notVerified.total).toBe(1);
-      expect(notVerified.rows.map((r) => r.item_id)).toEqual([B]);
+      const verifiedFalse = await searchItems(sql, { ...base, queryVector: vec(1), filters: [], verified: false, limit: 10, offset: 0 });
+      expect(verifiedFalse.total).toBe(2);
     } finally {
       await sql`UPDATE items SET verification_status = 'pending' WHERE item_id = ${A}`;
     }

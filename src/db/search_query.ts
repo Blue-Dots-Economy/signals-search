@@ -49,7 +49,7 @@ export type SearchParams = {
   filters: FilterClause[];
   createdAt?: DateRange;
   updatedAt?: DateRange;
-  /** `true` keeps only Verified profiles, `false` only the rest. */
+  /** `true` keeps only Verified profiles; absent or `false` adds no condition. */
   verified?: boolean;
   action?: ActionParams;
   limit: number;
@@ -178,9 +178,7 @@ function buildWhere(sql: Sql, p: SearchParams): PendingQuery<Row[]> {
     sql`i.lifecycle_status = 'live'`,
     sql`s.item_network = ${p.item_network} AND s.item_domain = ${p.item_domain} AND s.item_type = ${p.item_type}`,
   ];
-  if (p.verified !== undefined) {
-    conds.push(p.verified ? sql`i.verification_status = 'verified'` : sql`i.verification_status <> 'verified'`);
-  }
+  if (p.verified) conds.push(sql`i.verification_status = 'verified'`);
   for (const f of p.filters) conds.push(filterFragment(sql, f));
   if (p.createdAt) conds.push(dateRangeFragment(sql, sql`i.created_at`, p.createdAt));
   if (p.updatedAt) conds.push(dateRangeFragment(sql, sql`i.updated_at`, p.updatedAt));

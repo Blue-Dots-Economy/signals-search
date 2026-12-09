@@ -32,7 +32,7 @@ With an anchor (`intent.item.id`), a filter clause with `"objType": "action"` fi
 
 ### Verification filter
 
-`intent.verified: true` returns only Verified profiles and `false` only the rest; leave it out for both. Each result carries `verification_status` (`pending` or `verified`), read from Signals' `items` table.
+`intent.verified: true` returns only Verified profiles; absent or `false` returns every live profile, as before. Each result carries `verification_status` (`pending` or `verified`), read from Signals' `items` table.
 
 ## How it works (one line)
 
