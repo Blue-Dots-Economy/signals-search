@@ -22,8 +22,9 @@ const COPY = '70000000-0000-0000-0000-000000000000';
 let h: SearchApp; let notAdapter: FastifyInstance; let noExchange: FastifyInstance;
 
 async function item(id: string, domain: string, owner: string | null, state: Record<string, string>, lifecycle = 'live') {
+  // Every location carries a label, which the sync must never send (R1.6).
   await h.sql`INSERT INTO items (item_network, item_domain, item_type, item_id, item_state, item_locations, item_instance_url, item_schema_url, created_by, lifecycle_status)
-    VALUES (${NET}, ${domain}, 'profile_1.0', ${id}, ${h.sql.json(state)}, ${h.sql.json([{ lat: 12.9, lng: 77.6 }])}, ${`https://a/items/${id}`}, 'https://schema/p', ${owner}, ${lifecycle})`;
+    VALUES (${NET}, ${domain}, 'profile_1.0', ${id}, ${h.sql.json(state)}, ${h.sql.json([{ lat: 12.9, lng: 77.6, label: 'Koramangala' }])}, ${`https://a/items/${id}`}, 'https://schema/p', ${owner}, ${lifecycle})`;
 }
 
 // The Adapter's key alone makes /v2/discover a sync: the body is an ordinary
@@ -67,6 +68,12 @@ describe('POST /v2/discover with the Exchange Adapter\'s key (sync)', () => {
     expect(res.statusCode).toBe(200);
     expect(ids(res)).toEqual([ADULT_A, ADULT_B]);
     expect(res.json().message.meta).toEqual({ total: 2, limit: 20, offset: 0 });
+  });
+
+  it('sends coordinates without location labels (R1.6)', async () => {
+    const items = (await sync(h.app, 'seeker')).json().message.items as { item_locations: unknown }[];
+    expect(items.length).toBeGreaterThan(0);
+    for (const i of items) expect(i.item_locations).toEqual([{ lat: 12.9, lng: 77.6 }]);
   });
 
   it('returns public fields, no owner, no exchange fields', async () => {

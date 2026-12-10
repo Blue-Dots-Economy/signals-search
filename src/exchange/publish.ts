@@ -3,7 +3,7 @@ import type { Redis } from 'ioredis';
 import type { NetworkRegistry } from '../config/network_registry.js';
 import type { ItemLocation } from '../db/item_search_repo.js';
 import { cacheKey } from '../api/result_cache.js';
-import { publicState } from './shareable.js';
+import { publicLocations, publicState } from './shareable.js';
 import { ensureCopyPartition, SYSTEM_USER_ID } from './partition.js';
 
 export type Scope = { item_network: string; item_domain: string; item_type: string };
@@ -84,7 +84,11 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
     } else if (r.lifecycle_status !== 'live') {
       result.rejected.push({ item_id: r.item_id, reason: 'NOT_LIVE' });
     } else {
-      valid.push({ ...r, item_state: publicState(r.item_state, schema) ?? {} });
+      valid.push({
+        ...r,
+        item_state: publicState(r.item_state, schema) ?? {},
+        item_locations: publicLocations(r.item_locations ?? [], schema),
+      });
     }
   }
 

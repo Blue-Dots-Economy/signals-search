@@ -8,7 +8,7 @@ import {
 } from './schemas.js';
 import { z } from 'zod';
 import { syncPage } from '../db/exchange_sync_query.js';
-import { publicState } from '../exchange/shareable.js';
+import { publicLocations, publicState } from '../exchange/shareable.js';
 import type { Caller } from './auth.js';
 import { authenticateApiKey } from './auth.js';
 import { searchItems, type ActionFilter, type ActionMatch, type FilterClause } from '../db/search_query.js';
@@ -129,7 +129,7 @@ async function runSync(
       items: rows.map((r) => ({
         item_network: r.item_network, item_domain: r.item_domain, item_type: r.item_type, item_id: r.item_id,
         item_state: publicState(r.item_state, schema) ?? {},
-        item_locations: r.item_locations ?? [],
+        item_locations: publicLocations(r.item_locations ?? [], schema),
         item_instance_url: r.item_instance_url, item_schema_url: r.item_schema_url,
         created_at: r.created_at.toISOString(), updated_at: r.updated_at.toISOString(),
         lifecycle_status: r.lifecycle_status,

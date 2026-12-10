@@ -115,6 +115,14 @@ describe('POST /v1/publish', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it('stores a copy without location labels, keeping its coordinates (R1.6)', async () => {
+    const id = randomUUID();
+    const labelled = { ...record(id), item_locations: [{ lat: 12.9, lng: 77.6, label: '4th Cross, Koramangala' }] };
+    expect((await publish(page([labelled]))).json()).toMatchObject({ accepted: 1 });
+    const [row] = await sql<{ item_locations: unknown }[]>`SELECT item_locations FROM items WHERE item_id = ${id}`;
+    expect(row.item_locations).toEqual([{ lat: 12.9, lng: 77.6 }]);
+  });
+
   it('stores new records in items under the source exchange, owned by system, with an expiry, and queues them', async () => {
     const id = randomUUID();
     const res = await publish(page([record(id, { service_details: 'speech therapy', contact_phone: '987***', name: 'X', undeclared: 1 })]));
