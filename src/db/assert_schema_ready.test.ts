@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { startPostgres, sqlClient } from '../../test/support/pg.js';
+import { startPostgres, sqlClient, createPartitionedItems } from '../../test/support/pg.js';
 import { runMigrations, assertSchemaReady, assertExchangeSchemaReady } from './migrate.js';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 
@@ -36,18 +36,29 @@ describe('assertSchemaReady', () => {
 });
 
 describe('assertExchangeSchemaReady', () => {
-  it('resolves once the exchange tables exist', async () => {
+  it('rejects with the migration name before items.expires_at and the system user exist', async () => {
     await runMigrations(url);
-    await expect(assertExchangeSchemaReady(url)).resolves.toBeUndefined();
+    await expect(assertExchangeSchemaReady(url)).rejects.toThrow(/0021_items_copies/);
   });
 
-  it('rejects with the migration name when an exchange table is missing', async () => {
+  it('resolves once Signals-DPG tables exist and the migration has run', async () => {
     const sql = sqlClient(url);
     try {
-      await sql`ALTER TABLE exchange_item_search RENAME TO exchange_item_search_hidden`;
-      await expect(assertExchangeSchemaReady(url)).rejects.toThrow(/0021_exchange_items/);
+      await createPartitionedItems(sql);
+      await runMigrations(url);
+      await expect(assertExchangeSchemaReady(url)).resolves.toBeUndefined();
     } finally {
-      await sql`ALTER TABLE exchange_item_search_hidden RENAME TO exchange_item_search`;
+      await sql.end();
+    }
+  });
+
+  it('rejects when the system user is missing', async () => {
+    const sql = sqlClient(url);
+    try {
+      await sql`DELETE FROM "user" WHERE id = 'system'`;
+      await expect(assertExchangeSchemaReady(url)).rejects.toThrow(/system/);
+    } finally {
+      await runMigrations(url);
       await sql.end();
     }
   });

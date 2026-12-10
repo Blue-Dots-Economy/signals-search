@@ -8,7 +8,7 @@ const KEY = 'sk_discover_exchange_test_key_abcdefgh';
 const LOCAL = 'exchange-a.local';
 const OTHER = 'exchange-b.local';
 const exchange: ExchangeConfig = {
-  exchangeId: LOCAL, adapterUserId: 'usr_adapter', ingestStream: 's', dlqStream: 's:dlq',
+  exchangeId: LOCAL, adapterUserId: 'usr_adapter', networkId: 'purple_dot', ingestStream: 's',
   publishMaxRecords: 100, expiryIntervalMs: 300_000,
 };
 const scope = { item_network: 'purple_dot', item_domain: 'provider', item_type: 'profile_1.0' };
@@ -39,18 +39,18 @@ async function local(id: string, domain: string, vec: number[], created: string,
   await h.repo.upsert({ ...scope, item_domain: domain, item_id: id, embedding: vec, locations: [loc], lifecycleStatus: 'live', modelVersion: 'm', contentHash: id, sourceUpdatedAtEpoch: '1700000000' });
 }
 
+// A copy as publish stores it: an items row under the source exchange's id,
+// owned by the system user, with an expiry, indexed in item_search.
 async function copy(id: string, vec: number[], created: string, loc: { lat: number; lng: number }, expires = "now() + interval '1 hour'", domain = scope.item_domain) {
-  await h.sql`INSERT INTO exchange_items (exchange_id, item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url, item_state, item_locations, lifecycle_status, created_at, expires_at)
-    VALUES (${OTHER}, ${scope.item_network}, ${domain}, ${scope.item_type}, ${id}, 'u', 's',
-      ${h.sql.json({ service_details: 'speech therapy', provider_category: 'Clinic' })}, ${h.sql.json([loc])}, 'live', ${created}, ${h.sql.unsafe(expires)})`;
-  await h.sql`INSERT INTO exchange_item_search (exchange_id, item_network, item_domain, item_type, item_id, embedding, geo, lifecycle_status)
-    VALUES (${OTHER}, ${scope.item_network}, ${domain}, ${scope.item_type}, ${id}, ${`[${vec.join(',')}]`}::vector,
-      ST_SetSRID(ST_GeomFromText(${`MULTIPOINT(${loc.lng} ${loc.lat})`}), 4326)::geography, 'live')`;
+  await h.sql`INSERT INTO items (item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url, item_state, item_locations, lifecycle_status, created_at, created_by, expires_at)
+    VALUES (${OTHER}, ${domain}, ${scope.item_type}, ${id}, 'u', 's',
+      ${h.sql.json({ service_details: 'speech therapy', provider_category: 'Clinic' })}, ${h.sql.json([loc])}, 'live', ${created}, 'system', ${h.sql.unsafe(expires)})`;
+  await h.repo.upsert({ item_network: OTHER, item_domain: domain, item_type: scope.item_type, item_id: id, embedding: vec, locations: [loc], lifecycleStatus: 'live', modelVersion: 'm', contentHash: id, sourceUpdatedAtEpoch: '1700000000' });
 }
 
-function discover(target: FastifyInstance, intent: Record<string, unknown>, pagination?: Record<string, number>) {
+function discover(target: FastifyInstance, intent: Record<string, unknown>, pagination?: Record<string, number>, url = '/v2/discover') {
   return target.inject({
-    method: 'POST', url: '/v1/discover', headers: { 'x-api-key': KEY },
+    method: 'POST', url, headers: { 'x-api-key': KEY },
     payload: {
       context: { messageId: 'm', networkId: scope.item_network, domain: scope.item_domain, itemType: scope.item_type },
       message: { intent, ...(pagination ? { pagination } : {}) },
@@ -67,6 +67,8 @@ beforeAll(async () => {
   ownFirst = h.buildWith({ exchange, resultOrder: 'own_first' });
   plain = h.buildWith({});
   await createItemActionsTable(h.sql);
+  // Signals-DPG 0021_items_copies (startSearchApp's items predates it).
+  await h.sql`ALTER TABLE items ADD COLUMN expires_at timestamptz`;
   await local(L1, 'provider', oneHot(0), '2026-01-01T00:00:00Z', BLR);
   await local(L2, 'provider', oneHot(1), '2026-03-01T00:00:00Z', BLR);
   await local(SEEKER, 'seeker', oneHot(0), '2026-01-01T00:00:00Z', BLR);
@@ -76,14 +78,19 @@ beforeAll(async () => {
 }, 300_000);
 afterAll(async () => { await h?.stop(); });
 
-describe('POST /v1/discover with copies from other exchanges', () => {
-  it('merged: one ranking over local records and copies, each tagged with its exchange', async () => {
+describe('POST /v2/discover with copies from other exchanges', () => {
+  it('merged: one ranking over local records and copies, each returned as stored', async () => {
     const res = await discover(app, { textSearch: 'speech therapy' });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(ids(res)).toEqual([L1, C1, L2]);
-    expect(body.message.items.map((i: { exchange_id: string }) => i.exchange_id)).toEqual([LOCAL, OTHER, LOCAL]);
-    expect(body.message.items[1].created_by).toBeNull();
+    // A copy is returned as stored: item_network is the exchange that holds it,
+    // created_by is the system user; no extra fields.
+    expect(body.message.items.map((i: { item_network: string }) => i.item_network)).toEqual([scope.item_network, OTHER, scope.item_network]);
+    expect(body.message.items[1].created_by).toBe('system');
+    expect(body.message.items[1]).not.toHaveProperty('exchange_id');
+    expect(body.message.items[1]).not.toHaveProperty('exchange_local');
+    expect(body.message.items[0].created_by).toBe('user-1');
     expect(body.message.meta).toMatchObject({ total: 3, totalLocal: 2, totalOther: 1 });
   });
 
@@ -154,6 +161,28 @@ describe('POST /v1/discover with copies from other exchanges', () => {
     expect(ids(neq)).toContain(C1);
     const eq = await discover(app, { item: { id: SEEKER }, filters: [{ objType: 'action', op: 'eq', target: 'status', value: 'accepted' }] });
     expect(ids(eq)).not.toContain(C1);
+  });
+
+  it('/v1/search never returns copies or exchange fields, with exchange on', async () => {
+    const res = await discover(app, { textSearch: 'speech therapy' }, undefined, '/v1/search');
+    expect(res.statusCode).toBe(200);
+    expect(ids(res)).toEqual([L1, L2]);
+    expect(res.json().message.items[0].exchange_id).toBeUndefined();
+    expect(res.json().message.items[0].exchange_local).toBeUndefined();
+    expect(res.json().message.meta.totalLocal).toBeUndefined();
+  });
+
+  it('/v1/search does not take a copy as the anchor', async () => {
+    const res = await discover(app, { item: { id: SEEKER_COPY } }, undefined, '/v1/search');
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('adds no copies for a network other than the exchange\'s', async () => {
+    const other = h.buildWith({ exchange: { ...exchange, networkId: 'action_rules' }, resultOrder: 'merged' });
+    const res = await discover(other, { textSearch: 'speech therapy' });
+    expect(ids(res)).toEqual([L1, L2]);
+    expect(res.json().message.meta).toMatchObject({ totalLocal: 2, totalOther: 0 });
+    await other.close();
   });
 
   it('without exchange: no copies and no exchange fields, as before', async () => {

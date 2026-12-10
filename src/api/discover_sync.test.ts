@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 const KEY = 'sk_discover_sync_test_key_abcdefghijkl';
 // startSearchApp's key belongs to usr_1, which these tests make the Adapter.
 const exchange: ExchangeConfig = {
-  exchangeId: 'exchange-a.local', adapterUserId: 'usr_1', ingestStream: 's', dlqStream: 's:dlq',
+  exchangeId: 'exchange-a.local', adapterUserId: 'usr_1', networkId: 'purple_dot', ingestStream: 's',
   publishMaxRecords: 100, expiryIntervalMs: 300_000,
 };
 const NET = 'purple_dot';
@@ -26,12 +26,14 @@ async function item(id: string, domain: string, owner: string | null, state: Rec
     VALUES (${NET}, ${domain}, 'profile_1.0', ${id}, ${h.sql.json(state)}, ${h.sql.json([{ lat: 12.9, lng: 77.6 }])}, ${`https://a/items/${id}`}, 'https://schema/p', ${owner}, ${lifecycle})`;
 }
 
-function sync(target: FastifyInstance, domain: string, pagination = { limit: 20, offset: 0 }) {
+// The Adapter's key alone makes /v2/discover a sync: the body is an ordinary
+// discover, and its intent is ignored.
+function sync(target: FastifyInstance, domain: string, pagination = { limit: 20, offset: 0 }, url = '/v2/discover') {
   return target.inject({
-    method: 'POST', url: '/v1/discover', headers: { 'x-api-key': KEY },
+    method: 'POST', url, headers: { 'x-api-key': KEY },
     payload: {
       context: { messageId: 'm', networkId: NET, domain, itemType: 'profile_1.0' },
-      message: { intent: { textSearch: 'ignored' }, pagination, scope: { purpose: 'sync' } },
+      message: { intent: { textSearch: 'ignored' }, pagination },
     },
   });
 }
@@ -52,12 +54,14 @@ beforeAll(async () => {
   await item(NO_OWNER, 'seeker', null, { needs: 'job' });
   await item(DRAFT, 'seeker', 'adult', { needs: 'job' }, 'draft');
   await item(PROVIDER, 'provider', 'unknown', { service_details: 'speech therapy', contact_phone: '987***', full_name: 'X' });
-  await h.sql`INSERT INTO exchange_items (exchange_id, item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url, lifecycle_status, expires_at)
-    VALUES ('exchange-b.local', ${NET}, 'seeker', 'profile_1.0', ${COPY}, 'u', 's', 'live', now() + interval '1 hour')`;
+  // A copy from another exchange in the same domain, owned by an adult: never synced.
+  await h.sql`ALTER TABLE items ADD COLUMN expires_at timestamptz`;
+  await h.sql`INSERT INTO items (item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url, created_by, lifecycle_status, expires_at)
+    VALUES ('exchange-b.local', 'seeker', 'profile_1.0', ${COPY}, 'u', 's', 'adult', 'live', now() + interval '1 hour')`;
 }, 300_000);
 afterAll(async () => { await h?.stop(); });
 
-describe('POST /v1/discover, scope.purpose sync', () => {
+describe('POST /v2/discover with the Exchange Adapter\'s key (sync)', () => {
   it('shares live seeker profiles only for owners known to be over 18, never copies', async () => {
     const res = await sync(h.app, 'seeker');
     expect(res.statusCode).toBe(200);
@@ -65,11 +69,12 @@ describe('POST /v1/discover, scope.purpose sync', () => {
     expect(res.json().message.meta).toEqual({ total: 2, limit: 20, offset: 0 });
   });
 
-  it('returns public fields, no owner, tagged with this exchange', async () => {
+  it('returns public fields, no owner, no exchange fields', async () => {
     const [first] = (await sync(h.app, 'seeker')).json().message.items;
     expect(first.item_state).toEqual({ needs: 'job' });
     expect(first.created_by).toBeUndefined();
-    expect(first.exchange_id).toBe('exchange-a.local');
+    expect(first.exchange_id).toBeUndefined();
+    expect(first.item_network).toBe('purple_dot');
     expect(first.item_instance_url).toBe(`https://a/items/${ADULT_A}`);
   });
 
@@ -84,15 +89,30 @@ describe('POST /v1/discover, scope.purpose sync', () => {
     expect(ids(await sync(h.app, 'seeker', { limit: 1, offset: 1 }))).toEqual([ADULT_B]);
   });
 
-  it('403 FORBIDDEN_CALLER for a key other than the Adapter\'s', async () => {
-    const res = await sync(notAdapter, 'seeker');
-    expect(res.statusCode).toBe(403);
-    expect(res.json().error).toBe('FORBIDDEN_CALLER');
+  it('serves the sync at /v2/discover/flat too', async () => {
+    const res = await h.app.inject({
+      method: 'POST', url: '/v2/discover/flat', headers: { 'x-api-key': KEY },
+      payload: { 'context.messageId': 'm', 'context.networkId': NET, 'context.domain': 'seeker', 'context.itemType': 'profile_1.0',
+        'message.intent.textSearch': 'ignored' },
+    });
+    expect(ids(res)).toEqual([ADULT_A, ADULT_B]);
   });
 
-  it('404 EXCHANGE_NOT_ENABLED when exchange is off', async () => {
+  it('another key gets the ordinary discover, not the sync', async () => {
+    const res = await sync(notAdapter, 'seeker');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().message.meta.sort_applied).toBeDefined();
+  });
+
+  it('without exchange the Adapter cannot be told apart: the ordinary discover', async () => {
     const res = await sync(noExchange, 'seeker');
-    expect(res.statusCode).toBe(404);
-    expect(res.json().error).toBe('EXCHANGE_NOT_ENABLED');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().message.meta.sort_applied).toBeDefined();
+  });
+
+  it('/v1/search never syncs, even for the Adapter\'s key', async () => {
+    const res = await sync(h.app, 'seeker', { limit: 20, offset: 0 }, '/v1/search');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().message.meta.sort_applied).toBeDefined();
   });
 });

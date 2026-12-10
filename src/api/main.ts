@@ -12,7 +12,7 @@ async function main() {
   const sql = createApiSqlClient(cfg.databaseUrl);
   const redis = new Redis(cfg.redisUrl);
   const embedder = new OpenAiCompatibleEmbedder(cfg.embedding);
-  const registry = await loadNetworkRegistry(cfg.networkConfigPath);
+  const registry = await loadNetworkRegistry(cfg.networkConfigPath, { exchangeNetworkId: cfg.exchange?.networkId });
   const geocoder = cfg.geocode
     ? new SignalsGeocoder({
         baseUrl: cfg.geocode.baseUrl,

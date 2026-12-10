@@ -34,6 +34,12 @@ function bucketStatuses(cfg: NetworkConfig | undefined, buckets: MetricBucket[])
 }
 
 export type NetworkRegistry = {
+  /** Ids of the configured networks. Any other item_network is an exchange id. */
+  networkIds(): string[];
+  /** The network a stored item_network belongs to: a configured network is
+   *  itself; an exchange id (a copy) is the exchange's network, when one was
+   *  given to loadNetworkRegistry, else itself. */
+  networkOf(itemNetwork: string): string;
   hasDomain(network: string, domain: string): boolean;
   itemSchema(network: string, domain: string, type: string): ItemSchema | undefined;
   /** Whether minors in this domain need guardian consent; their records are not
@@ -61,11 +67,18 @@ async function readConfigs(path: string): Promise<NetworkConfig[]> {
   return Promise.all(files.map(async (f) => JSON.parse(await readFile(f, 'utf8')) as NetworkConfig));
 }
 
-export async function loadNetworkRegistry(path: string): Promise<NetworkRegistry> {
+export async function loadNetworkRegistry(
+  path: string, opts: { exchangeNetworkId?: string } = {},
+): Promise<NetworkRegistry> {
   const configs = await readConfigs(path);
   const byId = new Map<string, NetworkConfig>(configs.map((c) => [c.id, c]));
   const domain = (n: string, d: string): Domain | undefined => byId.get(n)?.domains?.find((x) => x.id === d);
+  if (opts.exchangeNetworkId !== undefined && !byId.has(opts.exchangeNetworkId)) {
+    throw new Error(`EXCHANGE_NETWORK_ID=${opts.exchangeNetworkId} is not a configured network (${[...byId.keys()].join(', ')})`);
+  }
   return {
+    networkIds: () => [...byId.keys()],
+    networkOf: (n) => (byId.has(n) ? n : (opts.exchangeNetworkId ?? n)),
     hasDomain: (n, d) => Boolean(domain(n, d)),
     itemSchema: (n, d, t) => domain(n, d)?.item_schemas?.[t],
     guardianConsentRequired: (n, d) => domain(n, d)?.guardian_consent_required ?? true,

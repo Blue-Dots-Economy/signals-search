@@ -6,7 +6,7 @@ import type { ExchangeConfig } from '../config.js';
 import { ErrorSchema } from './schemas.js';
 import { authenticateApiKey } from './auth.js';
 import { publishRecords } from '../exchange/publish.js';
-import { deleteExchangeCopies } from '../exchange/expiry.js';
+import { dropCopyPartition, InvalidExchangeIdError } from '../exchange/partition.js';
 
 const ScopeSchema = z.object({
   item_network: z.string().min(1),
@@ -60,6 +60,14 @@ export async function requireAdapter(
   return true;
 }
 
+/** Why copies cannot be stored or purged under this id, or undefined. A local
+ *  network's partition or this exchange's own records must never be touched. */
+function refusedExchangeId(deps: ApiDeps, exchange: ExchangeConfig, exchangeId: string): string | undefined {
+  if (exchangeId === exchange.exchangeId) return `${exchangeId} is this exchange`;
+  if (deps.registry.networkIds().includes(exchangeId)) return `${exchangeId} is a network id`;
+  return undefined;
+}
+
 /** Drops cached discover pages, so purged copies are not served from the cache. */
 async function clearResultCache(deps: ApiDeps): Promise<void> {
   let cursor = '0';
@@ -76,7 +84,8 @@ export function registerExchangeRoutes(app: FastifyInstance, deps: ApiDeps, exch
       tags: ['exchange'],
       summary: 'Store a page of records copied from another exchange (Exchange Adapter only)',
       description:
-        'Each record is kept to its public fields and stored with expires_at = now + ttlSeconds; ' +
+        'Each record is kept to its public fields and stored in items under item_network = sourceExchangeId ' +
+        '(that exchange\'s partition, created on its first publish), owned by the system user, with expires_at = now + ttlSeconds; ' +
         'new or changed records are queued for indexing. With complete=true (the run\'s last page), ' +
         'records of that exchange and scope not refreshed by this syncRunId are deleted.',
       security: [{ apiKeyAuth: [] }],
@@ -91,28 +100,40 @@ export function registerExchangeRoutes(app: FastifyInstance, deps: ApiDeps, exch
     if (body.sourceExchangeId === exchange.exchangeId) {
       return reply.code(400).send({ error: 'PUBLISH_FROM_SELF', message: 'sourceExchangeId is this exchange' });
     }
+    const refused = refusedExchangeId(deps, exchange, body.sourceExchangeId);
+    if (refused) return reply.code(400).send({ error: 'INVALID_EXCHANGE_ID', message: refused });
     const { item_network, item_domain, item_type } = body.scope;
     if (!deps.registry.itemSchema(item_network, item_domain, item_type)) {
       return reply.code(404).send({ error: 'UNSERVED_DOMAIN', message: `${item_network}/${item_domain}/${item_type} is not served here` });
     }
-    const result = await publishRecords(
-      { sql: deps.sql, redis: deps.redis, registry: deps.registry, stream: exchange.ingestStream },
-      body,
-    );
-    return reply.code(200).send(result);
+    try {
+      const result = await publishRecords(
+        { sql: deps.sql, redis: deps.redis, registry: deps.registry, stream: exchange.ingestStream },
+        body,
+      );
+      return reply.code(200).send(result);
+    } catch (err) {
+      if (err instanceof InvalidExchangeIdError) {
+        return reply.code(400).send({ error: 'INVALID_EXCHANGE_ID', message: err.message });
+      }
+      throw err;
+    }
   });
 
   app.withTypeProvider<ZodTypeProvider>().delete('/v1/exchanges/:exchangeId/records', {
     schema: {
       tags: ['exchange'],
       summary: 'Delete every record copied from one exchange (Exchange Adapter only)',
+      description: 'Deletes that exchange\'s index rows, then detaches and drops its partitions of items. A network id or this exchange\'s id is refused with 400 INVALID_EXCHANGE_ID.',
       security: [{ apiKeyAuth: [] }],
       params: z.object({ exchangeId: z.string().min(1) }),
-      response: { 200: z.object({ deleted: z.number().int() }), 401: ErrorSchema, 403: ErrorSchema },
+      response: { 200: z.object({ deleted: z.number().int() }), 400: ErrorSchema, 401: ErrorSchema, 403: ErrorSchema },
     },
   }, async (request, reply) => {
     if (!(await requireAdapter(deps, exchange, request.headers['x-api-key'] as string | undefined, reply))) return reply;
-    const deleted = await deleteExchangeCopies(deps.sql, request.params.exchangeId);
+    const refused = refusedExchangeId(deps, exchange, request.params.exchangeId);
+    if (refused) return reply.code(400).send({ error: 'INVALID_EXCHANGE_ID', message: refused });
+    const deleted = await dropCopyPartition(deps.sql, request.params.exchangeId);
     await clearResultCache(deps);
     return reply.code(200).send({ deleted });
   });

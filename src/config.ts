@@ -83,7 +83,11 @@ const EnvSchema = z
   // Owner (user id) of the Exchange Adapter's API key: the only caller of
   // sync, publish and purge.
   EXCHANGE_ADAPTER_USER_ID: z.string().min(1).optional(),
-  EXCHANGE_INGEST_STREAM: z.string().default('signals:exchange-item-events'),
+  // The one network this exchange serves. Copies are stored under the id of the
+  // exchange they came from, so this is the network their schemas and
+  // vectorize fields are read from, and the network /v2/discover adds them to.
+  // Checked at boot against the network configs.
+  EXCHANGE_NETWORK_ID: z.string().min(1).default('blue_dot'),
   EXCHANGE_PUBLISH_MAX_RECORDS: z.coerce.number().int().positive().max(1000).default(100),
   EXCHANGE_EXPIRY_INTERVAL_MS: z.coerce.number().int().positive().default(300_000),
   // merged: one ranking over local records and copies; own_first: local results, then copies.
@@ -126,8 +130,10 @@ export type Config = {
 export type ExchangeConfig = {
   exchangeId: string;
   adapterUserId: string;
+  /** The network this exchange serves; copies belong to it. */
+  networkId: string;
+  /** The local ingest stream: copies are queued with local records. */
   ingestStream: string;
-  dlqStream: string;
   publishMaxRecords: number;
   expiryIntervalMs: number;
 };
@@ -171,8 +177,8 @@ export function loadConfig(env: NodeJS.ProcessEnv | Record<string, string | unde
         ? {
             exchangeId: e.EXCHANGE_ID,
             adapterUserId: e.EXCHANGE_ADAPTER_USER_ID,
-            ingestStream: e.EXCHANGE_INGEST_STREAM,
-            dlqStream: `${e.EXCHANGE_INGEST_STREAM}:dlq`,
+            networkId: e.EXCHANGE_NETWORK_ID,
+            ingestStream: e.INGEST_STREAM,
             publishMaxRecords: e.EXCHANGE_PUBLISH_MAX_RECORDS,
             expiryIntervalMs: e.EXCHANGE_EXPIRY_INTERVAL_MS,
           }

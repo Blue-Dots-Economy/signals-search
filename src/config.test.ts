@@ -130,11 +130,19 @@ describe('loadConfig', () => {
     expect(cfg.exchange).toEqual({
       exchangeId: 'exchange-a.local',
       adapterUserId: 'u-adapter',
-      ingestStream: 'signals:exchange-item-events',
-      dlqStream: 'signals:exchange-item-events:dlq',
+      networkId: 'blue_dot',
+      ingestStream: 'signals:item-events',
       publishMaxRecords: 100,
       expiryIntervalMs: 300_000,
     });
+  });
+
+  it('reads the exchange network from EXCHANGE_NETWORK_ID', () => {
+    const cfg = loadConfig({
+      ...base, EXCHANGE_ENABLED: 'true', EXCHANGE_ID: 'exchange-a.local', EXCHANGE_ADAPTER_USER_ID: 'u-adapter',
+      EXCHANGE_NETWORK_ID: 'purple_dot',
+    });
+    expect(cfg.exchange?.networkId).toBe('purple_dot');
   });
 
   it('fails when exchange is enabled without its ids', () => {

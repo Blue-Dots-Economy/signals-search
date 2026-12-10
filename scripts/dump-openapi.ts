@@ -18,7 +18,7 @@ const deps = {
   // Placeholder values so the exchange routes (registered only with exchange
   // on) appear in the spec.
   exchange: {
-    exchangeId: 'exchange.example.com', adapterUserId: 'adapter', ingestStream: 's', dlqStream: 's:dlq',
+    exchangeId: 'exchange.example.com', adapterUserId: 'adapter', networkId: 'blue_dot', ingestStream: 's',
     publishMaxRecords: 100, expiryIntervalMs: 300000,
   },
 } as ApiDeps;

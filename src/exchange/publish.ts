@@ -4,6 +4,7 @@ import type { NetworkRegistry } from '../config/network_registry.js';
 import type { ItemLocation } from '../db/item_search_repo.js';
 import { cacheKey } from '../api/result_cache.js';
 import { publicState } from './shareable.js';
+import { ensureCopyPartition, SYSTEM_USER_ID } from './partition.js';
 
 export type Scope = { item_network: string; item_domain: string; item_type: string };
 
@@ -58,11 +59,14 @@ function signature(r: { item_state: unknown; item_locations: unknown; lifecycle_
 }
 
 /**
- * Stores one page of records copied from another exchange. Each record is kept
- * to its public fields, upserted with `expires_at = now() + ttlSeconds`, and
- * queued for indexing only when new or changed. With `complete`, the run's last
- * page, rows of that exchange and scope that this run did not refresh are deleted.
- * The caller has checked that the scope is served here.
+ * Stores one page of records copied from another exchange in `items`, under
+ * `item_network = sourceExchangeId` (that exchange's partition, created on its
+ * first publish) and owned by the 'system' user. Each record is kept to its
+ * public fields, upserted with `expires_at = now() + ttlSeconds`, and queued for
+ * indexing only when new or changed. With `complete`, the run's last page, rows
+ * of that exchange and scope that this run did not refresh are deleted. The
+ * caller has checked that the scope is served here and that the exchange id is
+ * not a local network or this exchange.
  */
 export async function publishRecords(deps: PublishDeps, input: PublishInput): Promise<PublishResult> {
   const { sql, redis, registry, stream } = deps;
@@ -84,30 +88,47 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
     }
   }
 
+  // An item_id held under any other item_network (a local record, or a copy
+  // from another exchange) is refused: Signals-DPG has paths that find an item
+  // by item_id alone and take one row.
+  const candidateIds = valid.map((r) => r.item_id);
+  const taken = candidateIds.length === 0 ? [] : await sql<{ item_id: string }[]>`
+    SELECT DISTINCT item_id::text AS item_id FROM items
+    WHERE item_id = ANY(${candidateIds}::uuid[]) AND item_network <> ${exchangeId}`;
+  const takenIds = new Set(taken.map((t) => t.item_id));
+  for (const r of valid.filter((v) => takenIds.has(v.item_id))) {
+    result.rejected.push({ item_id: r.item_id, reason: 'ID_IN_USE' });
+  }
+  const storable = valid.filter((v) => !takenIds.has(v.item_id));
+
+  // A partition only for an exchange and domain with something to store, so a
+  // refused or empty page leaves none behind.
+  if (storable.length > 0) await ensureCopyPartition(sql, exchangeId, scope.item_domain);
+
   const changed: string[] = [];
   await sql.begin(async (tx) => {
-    const ids = valid.map((r) => r.item_id);
+    const ids = storable.map((r) => r.item_id);
     const held = ids.length === 0 ? [] : await tx<{ item_id: string; item_state: unknown; item_locations: unknown; lifecycle_status: string; updated_at: Date }[]>`
       SELECT item_id::text AS item_id, item_state, item_locations, lifecycle_status, updated_at
-      FROM exchange_items
-      WHERE exchange_id = ${exchangeId} AND item_network = ${scope.item_network}
+      FROM items
+      WHERE item_network = ${exchangeId}
         AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
         AND item_id = ANY(${ids}::uuid[])`;
     const heldSig = new Map(held.map((h) => [h.item_id, signature(h)]));
 
-    for (const r of valid) {
+    for (const r of storable) {
       await tx`
-        INSERT INTO exchange_items
-          (exchange_id, item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url,
-           item_state, item_locations, lifecycle_status, created_at, updated_at, expires_at)
+        INSERT INTO items
+          (item_network, item_domain, item_type, item_id, item_instance_url, item_schema_url,
+           item_state, item_locations, created_by, lifecycle_status, created_at, updated_at, expires_at)
         VALUES (
-          ${exchangeId}, ${r.item_network}, ${r.item_domain}, ${r.item_type}, ${r.item_id},
+          ${exchangeId}, ${r.item_domain}, ${r.item_type}, ${r.item_id},
           ${r.item_instance_url}, ${r.item_schema_url},
           ${tx.json(r.item_state as Parameters<typeof tx.json>[0])},
           ${tx.json(r.item_locations as unknown as Parameters<typeof tx.json>[0])},
-          ${r.lifecycle_status}, ${r.created_at}, ${r.updated_at},
+          ${SYSTEM_USER_ID}, ${r.lifecycle_status}, ${r.created_at}, ${r.updated_at},
           now() + make_interval(secs => ${ttlSeconds}))
-        ON CONFLICT (exchange_id, item_network, item_domain, item_type, item_id) DO UPDATE SET
+        ON CONFLICT (item_network, item_domain, item_type, item_id) DO UPDATE SET
           item_instance_url = EXCLUDED.item_instance_url,
           item_schema_url = EXCLUDED.item_schema_url,
           item_state = EXCLUDED.item_state,
@@ -130,15 +151,15 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       // rows lapse at expires_at instead.
       if (start !== null) {
         const gone = await tx<{ item_id: string }[]>`
-          DELETE FROM exchange_items
-          WHERE exchange_id = ${exchangeId} AND item_network = ${scope.item_network}
+          DELETE FROM items
+          WHERE item_network = ${exchangeId}
             AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
             AND expires_at < to_timestamp(${start}::numeric) + make_interval(secs => ${ttlSeconds})
           RETURNING item_id::text AS item_id`;
         if (gone.length > 0) {
           await tx`
-            DELETE FROM exchange_item_search
-            WHERE exchange_id = ${exchangeId} AND item_network = ${scope.item_network}
+            DELETE FROM item_search
+            WHERE item_network = ${exchangeId}
               AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
               AND item_id = ANY(${gone.map((g) => g.item_id)}::uuid[])`;
         }
@@ -148,13 +169,13 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
   });
 
   // Queued after commit, so the worker never reads a row that was rolled back.
-  // A lost event is caught by the copy sweep.
+  // The event carries the stored key (item_network = the source exchange), so
+  // the local processEvent indexes it. A lost event is caught by the sweep.
   const occurredAt = new Date().toISOString();
   for (const id of changed) {
     await redis.xadd(
       stream, '*',
-      'exchange_id', exchangeId,
-      'item_network', scope.item_network, 'item_domain', scope.item_domain, 'item_type', scope.item_type,
+      'item_network', exchangeId, 'item_domain', scope.item_domain, 'item_type', scope.item_type,
       'item_id', id, 'op', 'upsert', 'occurred_at', occurredAt,
     );
   }

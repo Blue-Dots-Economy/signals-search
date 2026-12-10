@@ -7,8 +7,7 @@ import { OpenAiCompatibleEmbedder } from '../embedding/provider.js';
 import { ensureConsumerGroup, readBatch, ackMessages, reclaimPending, getDeliveryCount, parkToDlq, type ItemEvent } from '../ingest/stream_consumer.js';
 import { composeModelVersion } from '../ingest/model_version.js';
 import { processEvent } from './process_event.js';
-import { processExchangeEvent } from './process_exchange_event.js';
-import { runSweep, sweepOrphans, runExchangeSweep, sweepExchangeOrphans } from '../ingest/sweep.js';
+import { runSweep, sweepOrphans } from '../ingest/sweep.js';
 import { deleteExpiredCopies } from '../exchange/expiry.js';
 import { loadNetworkRegistry } from '../config/network_registry.js';
 import { makeGuarded } from './guarded.js';
@@ -31,10 +30,12 @@ async function main() {
     cfg.embedding.dim,
     cfg.embedding.servingVersion,
   );
-  const registry = await loadNetworkRegistry(cfg.networkConfigPath);
-  const fieldsFor = (n: string, d: string, t: string) => registry.vectorizeFields(n, d, t);
-
   const exchange = cfg.exchange;
+  const registry = await loadNetworkRegistry(cfg.networkConfigPath, { exchangeNetworkId: exchange?.networkId });
+  // A copy's item_network is the exchange it came from: its vectorize fields
+  // are those of this exchange's network.
+  const fieldsFor = (n: string, d: string, t: string) => registry.vectorizeFields(registry.networkOf(n), d, t);
+
   if (cfg.runMigrations) {
     await runMigrations(cfg.databaseUrl);
   } else {
@@ -42,17 +43,12 @@ async function main() {
     if (exchange) await assertExchangeSchemaReady(cfg.databaseUrl);
   }
   await ensureConsumerGroup(redis, cfg.ingest.stream, cfg.ingest.consumerGroup);
-  if (exchange) await ensureConsumerGroup(redis, exchange.ingestStream, cfg.ingest.consumerGroup);
 
-  const dim = cfg.embedding.dim;
+  // Copies are items rows, so the sweep covers them too.
   const sweep = async () => {
     try {
       await runSweep({ sql, repo, embedder, fieldsFor, modelVersion, batchSize: cfg.sweep.batchSize });
       await sweepOrphans(sql);
-      if (exchange) {
-        await runExchangeSweep({ sql, dim, embedder, fieldsFor, modelVersion, batchSize: cfg.sweep.batchSize });
-        await sweepExchangeOrphans(sql);
-      }
     } catch (err) {
       console.error('sweep failed', err);
     }
@@ -63,7 +59,7 @@ async function main() {
 
   const expire = async () => {
     try {
-      const deleted = await deleteExpiredCopies(sql);
+      const deleted = await deleteExpiredCopies(sql, registry.networkIds());
       if (deleted > 0) console.log('expired copies deleted', deleted);
     } catch (err) {
       console.error('expiry failed', err);
@@ -93,12 +89,8 @@ async function main() {
     stream: cfg.ingest.stream, dlqStream: cfg.ingest.dlqStream,
     handle: (event) => processEvent({ event, sql, repo, embedder, fieldsFor, modelVersion }),
   }];
-  if (exchange) {
-    sources.push({
-      stream: exchange.ingestStream, dlqStream: exchange.dlqStream,
-      handle: (event) => processExchangeEvent({ event, sql, dim, embedder, fieldsFor, modelVersion }),
-    });
-  }
+  // Copies are queued on the same stream, with their stored key
+  // (item_network = the source exchange), and indexed by the same path.
   // Each source blocks in turn, so the total block per pass stays near 5s.
   const blockMs = Math.floor(5000 / sources.length);
   const { consumerGroup: group, consumerName, pelMinIdleMs, dlqMaxLen, maxDeliveries } = cfg.ingest;

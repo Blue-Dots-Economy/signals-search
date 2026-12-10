@@ -50,28 +50,35 @@ const body = {
   message: { intent: { textSearch: 'speech therapy' } },
 };
 
-describe('POST /v1/discover', () => {
-  it('returns the same response as the deprecated /v1/search alias', async () => {
+describe('POST /v2/discover without exchange', () => {
+  it('returns the same response as /v1/search', async () => {
     const headers = { 'x-api-key': RAW };
-    const discover = await app.inject({ method: 'POST', url: '/v1/discover', headers, payload: body });
+    const discover = await app.inject({ method: 'POST', url: '/v2/discover', headers, payload: body });
     const search = await app.inject({ method: 'POST', url: '/v1/search', headers, payload: body });
     expect(discover.statusCode).toBe(200);
     expect(discover.json()).toEqual(search.json());
   });
 
-  it('serves the flat body at /v1/discover/flat', async () => {
+  it('serves the flat body at /v2/discover/flat', async () => {
     const flat = {
       'context.messageId': 'm1', 'context.networkId': 'purple_dot', 'context.domain': 'provider',
       'context.itemType': 'profile_1.0', 'message.intent.textSearch': 'speech therapy',
     };
-    const res = await app.inject({ method: 'POST', url: '/v1/discover/flat', headers: { 'x-api-key': RAW }, payload: flat });
+    const res = await app.inject({ method: 'POST', url: '/v2/discover/flat', headers: { 'x-api-key': RAW }, payload: flat });
     expect(res.statusCode).toBe(200);
     expect(res.json().message.items.map((i: { item_id: string }) => i.item_id)).toContain(A);
   });
 
   it('401 without an api key', async () => {
-    const res = await app.inject({ method: 'POST', url: '/v1/discover', payload: body });
+    const res = await app.inject({ method: 'POST', url: '/v2/discover', payload: body });
     expect(res.statusCode).toBe(401);
+  });
+
+  it('does not serve the unreleased /v1/discover paths', async () => {
+    for (const url of ['/v1/discover', '/v1/discover/flat']) {
+      const res = await app.inject({ method: 'POST', url, headers: { 'x-api-key': RAW }, payload: body });
+      expect(res.statusCode, url).toBe(404);
+    }
   });
 });
 
