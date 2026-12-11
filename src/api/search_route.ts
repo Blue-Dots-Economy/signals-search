@@ -150,7 +150,8 @@ async function runSearch(
   // Copies belong to the exchange's one network: other networks have none.
   const exchange = version === 'v2' && deps.exchange
     ? {
-        includeOthers: message.intent.includeOtherExchanges !== false && networkId === deps.exchange.networkId,
+        withCopies: networkId === deps.exchange.networkId,
+        scope: message.intent.exchangeScope ?? 'all',
         order: deps.resultOrder ?? 'merged',
         localNetworks: deps.registry.networkIds(),
       }
@@ -175,7 +176,7 @@ async function runSearch(
     // With copies included, the anchor may also be a copy (an item_network that
     // is not a configured network; copies have stored vectors too). A local
     // record wins; an expired copy is not an anchor.
-    const rows = exchange?.includeOthers
+    const rows = exchange?.withCopies
       ? await deps.sql<{ item_domain: string; embedding: string | null; lat: number | null; lng: number | null }[]>`
           SELECT s.item_domain, s.embedding::text AS embedding,
                  ST_Y(ST_GeometryN(s.geo::geometry, 1)) AS lat,
@@ -456,9 +457,10 @@ const FLAT_DESCRIPTION = (path: string) =>
 
 const DISCOVER_DESCRIPTION =
   '/v1/search with records copied from other Blue Dots exchanges. With exchange enabled, ' +
-  'results for the exchange\'s network include copies unless intent.includeOtherExchanges ' +
-  'is false. Results are returned as stored: a copy\'s item_network is the id of the ' +
-  'exchange that holds it and its created_by is system; meta adds totalLocal and totalOther. Called with ' +
+  'results for the exchange\'s network include copies; intent.exchangeScope picks all (default), ' +
+  'local (this network only) or other (copies only); meta.totalLocal and totalOther always count both. ' +
+  'Results are returned as stored: a copy\'s item_network is the id of the ' +
+  'exchange that holds it and its created_by is system. Called with ' +
   'the Exchange Adapter\'s key, it returns one page of this exchange\'s own shareable ' +
   'records instead (sync: public fields only, no copies, intent ignored). ' + SEARCH_DESCRIPTION;
 

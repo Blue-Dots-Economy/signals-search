@@ -102,10 +102,30 @@ describe('POST /v2/discover with copies from other exchanges', () => {
     expect(ids(await discover(app, { textSearch: 'speech therapy' }))).not.toContain(EXPIRED);
   });
 
-  it('includeOtherExchanges: false returns local records only', async () => {
-    const res = await discover(app, { textSearch: 'speech therapy', includeOtherExchanges: false });
+  it('exchangeScope local: this network\'s records only; totals still count both parts', async () => {
+    const res = await discover(app, { textSearch: 'speech therapy', exchangeScope: 'local' });
     expect(ids(res)).toEqual([L1, L2]);
-    expect(res.json().message.meta).toMatchObject({ total: 2, totalLocal: 2, totalOther: 0 });
+    expect(res.json().message.meta).toMatchObject({ total: 2, totalLocal: 2, totalOther: 1 });
+  });
+
+  it('exchangeScope other: copies only, never a local record; totals still count both parts', async () => {
+    for (const target of [app, ownFirst]) {
+      const res = await discover(target, { textSearch: 'speech therapy', exchangeScope: 'other' });
+      expect(ids(res)).toEqual([C1]);
+      expect(res.json().message.items.every((i: { item_network: string }) => i.item_network !== scope.item_network)).toBe(true);
+      expect(res.json().message.meta).toMatchObject({ total: 1, totalLocal: 2, totalOther: 1 });
+    }
+  });
+
+  it('exchangeScope all is the default', async () => {
+    const res = await discover(app, { textSearch: 'speech therapy', exchangeScope: 'all' });
+    expect(ids(res)).toEqual([L1, C1, L2]);
+    expect(res.json().message.meta).toMatchObject({ total: 3, totalLocal: 2, totalOther: 1 });
+  });
+
+  it('refuses an unknown exchangeScope and the removed includeOtherExchanges has no effect', async () => {
+    expect((await discover(app, { textSearch: 'speech therapy', exchangeScope: 'mine' })).statusCode).toBe(400);
+    expect(ids(await discover(app, { textSearch: 'speech therapy', includeOtherExchanges: false }))).toEqual([L1, C1, L2]);
   });
 
   it('applies a radius filter to copies', async () => {
@@ -191,5 +211,9 @@ describe('POST /v2/discover with copies from other exchanges', () => {
     expect(ids(res)).toEqual([L1, L2]);
     expect(body.message.items[0].exchange_id).toBeUndefined();
     expect(body.message.meta.totalLocal).toBeUndefined();
+  });
+
+  it('without exchange: exchangeScope is ignored (other still returns local records only)', async () => {
+    expect(ids(await discover(plain, { textSearch: 'speech therapy', exchangeScope: 'other' }))).toEqual([L1, L2]);
   });
 });

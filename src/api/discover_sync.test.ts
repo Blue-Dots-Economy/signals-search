@@ -96,6 +96,18 @@ describe('POST /v2/discover with the Exchange Adapter\'s key (sync)', () => {
     expect(ids(await sync(h.app, 'seeker', { limit: 1, offset: 1 }))).toEqual([ADULT_B]);
   });
 
+  it('ignores exchangeScope: the Adapter key always gets the sync of this exchange\'s own records', async () => {
+    const res = await h.app.inject({
+      method: 'POST', url: '/v2/discover', headers: { 'x-api-key': KEY },
+      payload: {
+        context: { messageId: 'm', networkId: NET, domain: 'seeker', itemType: 'profile_1.0' },
+        message: { intent: { exchangeScope: 'other' }, pagination: { limit: 20, offset: 0 } },
+      },
+    });
+    expect(ids(res)).toEqual(ids(await sync(h.app, 'seeker')));
+    expect(ids(res)).not.toContain(COPY);
+  });
+
   it('serves the sync at /v2/discover/flat too', async () => {
     const res = await h.app.inject({
       method: 'POST', url: '/v2/discover/flat', headers: { 'x-api-key': KEY },

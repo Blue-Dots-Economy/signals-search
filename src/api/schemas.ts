@@ -247,11 +247,14 @@ function checkIntent(intent: IntentFields, ctx: z.RefinementCtx): void {
 
 export const IntentSchema = IntentFieldsSchema.superRefine(checkIntent);
 
-// /v2/discover intent: /v1/search's plus `includeOtherExchanges`. With exchange
-// enabled, results include records copied from other exchanges unless this is
-// false. Inside intent so cacheKey() covers it.
+// /v2/discover intent: /v1/search's plus `exchangeScope`. With exchange enabled,
+// for the exchange's network: `all` (default) this network's records and copies
+// from other exchanges, `local` this network's only, `other` copies only.
+// Inside intent so cacheKey() covers it.
+export const ExchangeScopeSchema = z.enum(['all', 'local', 'other']);
+export type ExchangeScope = z.infer<typeof ExchangeScopeSchema>;
 export const DiscoverIntentSchema = IntentFieldsSchema.extend({
-  includeOtherExchanges: z.boolean().optional(),
+  exchangeScope: ExchangeScopeSchema.optional(),
 }).superRefine(checkIntent);
 
 export const PaginationSchema = z.object({
@@ -265,7 +268,7 @@ export const SearchRequestSchema = z.object({
 });
 export type SearchRequest = z.infer<typeof SearchRequestSchema>;
 
-/** POST /v2/discover body: /v1/search's, with `includeOtherExchanges` in intent. */
+/** POST /v2/discover body: /v1/search's, with `exchangeScope` in intent. */
 export const DiscoverRequestSchema = z.object({
   context: ContextSchema,
   message: z.object({ intent: DiscoverIntentSchema, pagination: PaginationSchema }),

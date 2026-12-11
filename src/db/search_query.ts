@@ -52,10 +52,15 @@ export type SearchParams = {
   action?: ActionParams;
   limit: number;
   offset: number;
-  /** Set by /v2/discover when exchange is enabled. With `includeOthers`, copies
-   *  (items rows whose item_network is not one of `localNetworks`: the exchange
-   *  they came from) are searched with the same filters. */
-  exchange?: { includeOthers: boolean; order: 'merged' | 'own_first'; localNetworks: string[] };
+  /** Set by /v2/discover when exchange is enabled. With `withCopies` (the
+   *  exchange's network), copies (items rows whose item_network is not one of
+   *  `localNetworks`: the exchange they came from) are searched with the same
+   *  filters; `scope` picks the rows returned (`all`, `local`, `other`), while
+   *  `totalLocal` / `totalOther` always count both parts. */
+  exchange?: {
+    withCopies: boolean; scope: 'all' | 'local' | 'other';
+    order: 'merged' | 'own_first'; localNetworks: string[];
+  };
 };
 export type SearchRow = {
   item_network: string; item_domain: string; item_type: string; item_id: string;
@@ -382,11 +387,27 @@ async function searchWithCopies(
   const toRow = (r: RawRow) => toSearchRow(r);
 
   const allWhere = buildWhere(sql, p, networkScope(sql, p, locals, 'all'));
-  const [{ total, totalLocal }] = await sql<{ total: number; totalLocal: number }[]>`
+  const [{ total: totalAll, totalLocal }] = await sql<{ total: number; totalLocal: number }[]>`
     ${withLatest}
     SELECT count(*)::int AS total, (count(*) FILTER (WHERE s.item_network = ${p.item_network}))::int AS "totalLocal"
     FROM ${from} ${joinLatest} WHERE ${allWhere}`;
+  const totalOther = totalAll - totalLocal;
 
+  // One part only: this network's records, or copies only.
+  if (q.exchange.scope !== 'all') {
+    const which = q.exchange.scope === 'local' ? 'local' : 'copies';
+    const raw = await sql<RawRow[]>`
+      ${withLatest}
+      ${select}
+      FROM ${from} ${joinLatest}
+      WHERE ${buildWhere(sql, p, networkScope(sql, p, locals, which))}
+      ORDER BY ${q.orderBy}
+      LIMIT ${p.limit} OFFSET ${p.offset}`;
+    const total = which === 'local' ? totalLocal : totalOther;
+    return { rows: raw.map(toRow), total, totalLocal, totalOther };
+  }
+
+  const total = totalAll;
   if (q.exchange.order === 'merged') {
     const raw = await sql<RawRow[]>`
       ${withLatest}
@@ -395,7 +416,7 @@ async function searchWithCopies(
       WHERE ${allWhere}
       ORDER BY ${q.orderBy}
       LIMIT ${p.limit} OFFSET ${p.offset}`;
-    return { rows: raw.map(toRow), total, totalLocal, totalOther: total - totalLocal };
+    return { rows: raw.map(toRow), total, totalLocal, totalOther };
   }
 
   const part = (which: 'local' | 'copies') => sql`
@@ -409,7 +430,7 @@ async function searchWithCopies(
     SELECT d.* FROM ((${part('local')}) UNION ALL (${part('copies')})) d
     ORDER BY ${buildMergedOrderBy(sql, q.kind, true)}
     LIMIT ${p.limit} OFFSET ${p.offset}`;
-  return { rows: raw.map(toRow), total, totalLocal, totalOther: total - totalLocal };
+  return { rows: raw.map(toRow), total, totalLocal, totalOther };
 }
 
 export async function searchItems(sql: Sql, p: SearchParams): Promise<SearchResult> {
@@ -429,7 +450,7 @@ export async function searchItems(sql: Sql, p: SearchParams): Promise<SearchResu
 
   const kind = orderKind(p, !!vecLiteral, !!distCenter);
   const orderBy = buildOrderBy(sql, kind, vecLiteral, distExpr);
-  if (p.exchange?.includeOthers) {
+  if (p.exchange?.withCopies) {
     return searchWithCopies(sql, p, { scoreSel, distExpr, orderBy, kind, exchange: p.exchange });
   }
 
