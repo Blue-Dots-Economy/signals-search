@@ -52,6 +52,15 @@ export type SearchParams = {
   action?: ActionParams;
   limit: number;
   offset: number;
+  /** Set by /v2/discover when exchange is enabled. With `withCopies` (the
+   *  exchange's network), copies (items rows whose item_network is not one of
+   *  `localNetworks`: the exchange they came from) are searched with the same
+   *  filters; `scope` picks the rows returned (`all`, `local`, `other`), while
+   *  `totalLocal` / `totalOther` always count both parts. */
+  exchange?: {
+    withCopies: boolean; scope: 'all' | 'local' | 'other';
+    order: 'merged' | 'own_first'; localNetworks: string[];
+  };
 };
 export type SearchRow = {
   item_network: string; item_domain: string; item_type: string; item_id: string;
@@ -170,10 +179,10 @@ function latestActionCte(sql: Sql, network: string, anchorId: string): PendingQu
 
 // Only the spatial clause (radius or bbox) filters on location; an ordering
 // centre never appears here.
-function buildWhere(sql: Sql, p: SearchParams): PendingQuery<Row[]> {
+function buildWhere(sql: Sql, p: SearchParams, networkCond?: PendingQuery<Row[]>): PendingQuery<Row[]> {
   const conds: PendingQuery<Row[]>[] = [
     sql`i.lifecycle_status = 'live'`,
-    sql`s.item_network = ${p.item_network} AND s.item_domain = ${p.item_domain} AND s.item_type = ${p.item_type}`,
+    sql`${networkCond ?? sql`s.item_network = ${p.item_network}`} AND s.item_domain = ${p.item_domain} AND s.item_type = ${p.item_type}`,
   ];
   for (const f of p.filters) conds.push(filterFragment(sql, f));
   if (p.createdAt) conds.push(dateRangeFragment(sql, sql`i.created_at`, p.createdAt));
@@ -229,98 +238,80 @@ function distanceCenter(p: SearchParams): { lat: number; lng: number } | undefin
   return undefined;
 }
 
+type OrderKind = 'cosine' | 'distance' | 'recency' | 'indexed';
+
 /**
- * ORDER BY for one search. Every path except cosine ends in an `item_id`
+ * Which order one search uses. Every order except cosine ends in an `item_id`
  * tiebreaker so tied rows page deterministically. Cosine has none because a
  * second sort key makes the HNSW index unusable.
  *
  * Design: docs/architecture/search-ordering-and-paging.md
  */
-function buildOrderBy(
-  sql: Sql,
-  p: SearchParams,
-  vecLiteral: string | null,
-  distExpr: PendingQuery<Row[]>,
-  hasDistCenter: boolean,
-): PendingQuery<Row[]> {
-  const tiebreak = sql`s.item_id ASC`;
-  const byDistance = sql`${distExpr} ASC NULLS LAST, ${tiebreak}`;
-  const byCosine = () => sql`s.embedding <=> ${vecLiteral}::vector ASC`;
-  // Recency is i.created_at, not indexed_at, so a re-index or backfill does not
-  // reshuffle the feed. The inferred (no-sort) path keeps indexed_at so its
-  // behaviour does not change.
-  const byRecency = sql`i.created_at DESC, ${tiebreak}`;
-
+function orderKind(p: SearchParams, hasVector: boolean, hasDistCenter: boolean): OrderKind {
   if (p.sort === undefined) {
     // No sort requested: the inferred ordering.
-    if (vecLiteral) return byCosine();
-    if (p.spatial) return byDistance;
-    return sql`s.indexed_at DESC, ${tiebreak}`;
+    if (hasVector) return 'cosine';
+    if (p.spatial) return 'distance';
+    return 'indexed';
   }
-
   switch (p.sort) {
     case 'relevance':
       // Defence in depth: resolveSort already degrades vectorless relevance.
-      return vecLiteral ? byCosine() : byRecency;
+      return hasVector ? 'cosine' : 'recency';
     case 'nearest':
       // Ordering adds no ST_DWithin, so the candidate set is never truncated.
       // Location-less rows sort last.
-      return hasDistCenter ? byDistance : byRecency;
+      return hasDistCenter ? 'distance' : 'recency';
     case 'newest':
-      return byRecency;
+      return 'recency';
   }
 }
 
-export async function searchItems(sql: Sql, p: SearchParams): Promise<{ rows: SearchRow[]; total: number }> {
-  const vecLiteral = p.queryVector ? `[${p.queryVector.join(',')}]` : null;
+/** ORDER BY over the `s`/`i` aliases of one table pair. */
+function buildOrderBy(
+  sql: Sql,
+  kind: OrderKind,
+  vecLiteral: string | null,
+  distExpr: PendingQuery<Row[]>,
+): PendingQuery<Row[]> {
+  const tiebreak = sql`s.item_id ASC`;
+  switch (kind) {
+    case 'cosine': return sql`s.embedding <=> ${vecLiteral}::vector ASC`;
+    case 'distance': return sql`${distExpr} ASC NULLS LAST, ${tiebreak}`;
+    // Recency is i.created_at, not indexed_at, so a re-index or backfill does not
+    // reshuffle the feed. The inferred (no-sort) path keeps indexed_at so its
+    // behaviour does not change.
+    case 'recency': return sql`i.created_at DESC, ${tiebreak}`;
+    case 'indexed': return sql`s.indexed_at DESC, ${tiebreak}`;
+  }
+}
 
-  const where = buildWhere(sql, p);
+/** The same order over the merged rows `d` of local records and copies. */
+function buildMergedOrderBy(sql: Sql, kind: OrderKind, ownFirst: boolean): PendingQuery<Row[]> {
+  const first = ownFirst ? sql`d.is_local DESC, ` : sql``;
+  switch (kind) {
+    // score = 1 - cosine distance; a NULL embedding sorts last, as with `<=>`.
+    case 'cosine': return sql`${first}d.score DESC NULLS LAST`;
+    case 'distance': return sql`${first}d."distanceMeters" ASC NULLS LAST, d.item_id ASC`;
+    case 'recency': return sql`${first}d.created_at DESC, d.item_id ASC`;
+    case 'indexed': return sql`${first}d.indexed_at DESC, d.item_id ASC`;
+  }
+}
 
-  const scoreSel = vecLiteral
-    ? sql`(1 - (s.embedding <=> ${vecLiteral}::vector))::float8`
-    : sql`NULL::float8`;
+export type SearchResult = { rows: SearchRow[]; total: number; totalLocal?: number; totalOther?: number };
 
-  const distCenter = distanceCenter(p);
-  const distExpr = distCenter
-    ? sql`ST_Distance(
-        s.geo,
-        ST_SetSRID(ST_MakePoint(${distCenter.lng}, ${distCenter.lat}), 4326)::geography
-      )::float8`
-    : sql`NULL::float8`;
+type RawRow = {
+  item_network: string; item_domain: string; item_type: string; item_id: string;
+  item_state: Record<string, unknown>; item_locations: unknown;
+  item_instance_url: string | null; item_schema_url: string | null;
+  created_at: Date; updated_at: Date; created_by: string | null; lifecycle_status: string;
+  score: string | number | null; distanceMeters: string | number | null;
+  action_type?: string | null; action_status?: string | null;
+  action_created_at?: Date | null; action_updated_at?: Date | null;
+};
 
-  const orderBy = buildOrderBy(sql, p, vecLiteral, distExpr, !!distCenter);
-
-  const withLatest = p.action ? latestActionCte(sql, p.item_network, p.action.anchorId) : sql``;
-  const joinLatest = p.action ? sql`LEFT JOIN latest l ON l.partner = s.item_id` : sql``;
-  const actionSel = p.action?.include
-    ? sql`, l.action_type, l.action_status, l.created_at AS action_created_at, l.updated_at AS action_updated_at`
-    : sql``;
-
-  const raw = await sql<{
-    item_network: string; item_domain: string; item_type: string; item_id: string;
-    item_state: Record<string, unknown>; item_locations: unknown;
-    item_instance_url: string | null; item_schema_url: string | null;
-    created_at: Date; updated_at: Date; created_by: string | null; lifecycle_status: string;
-    score: string | number | null; distanceMeters: string | number | null;
-    action_type?: string | null; action_status?: string | null;
-    action_created_at?: Date | null; action_updated_at?: Date | null;
-  }[]>`
-    ${withLatest}
-    SELECT s.item_network, s.item_domain, s.item_type, s.item_id::text AS item_id,
-           i.item_state, i.item_locations,
-           i.item_instance_url, i.item_schema_url,
-           i.created_at, i.updated_at, i.created_by, i.lifecycle_status,
-           ${scoreSel} AS score,
-           ${distExpr} AS "distanceMeters"
-           ${actionSel}
-    FROM item_search s
-    JOIN items i USING (item_network, item_domain, item_type, item_id)
-    ${joinLatest}
-    WHERE ${where}
-    ORDER BY ${orderBy}
-    LIMIT ${p.limit} OFFSET ${p.offset}`;
-
-  const rows: SearchRow[] = raw.map((r) => ({
+function toSearchRow(r: RawRow): SearchRow {
+  return {
     item_network: r.item_network,
     item_domain: r.item_domain,
     item_type: r.item_type,
@@ -344,7 +335,150 @@ export async function searchItems(sql: Sql, p: SearchParams): Promise<{ rows: Se
           updated_at: r.action_updated_at.toISOString(),
         }
       : undefined,
-  }));
+  };
+}
+
+/** Which records a copy-aware search reads. */
+function networkScope(sql: Sql, p: SearchParams, locals: string[], part: 'all' | 'local' | 'copies'): PendingQuery<Row[]> {
+  const local = sql`s.item_network = ${p.item_network}`;
+  const copies = sql`(s.item_network <> ALL(${locals}::text[]) AND i.expires_at > now())`;
+  if (part === 'local') return local;
+  if (part === 'copies') return copies;
+  return sql`(${local} OR ${copies})`;
+}
+
+/**
+ * Local records and copies under one set of filters (/v2/discover). Copies are
+ * items rows of other exchanges' partitions, so both are read from the same
+ * tables. `merged` ranks them in one query. `own_first` runs a local part and a
+ * copies part, each with its own index-backed ORDER BY and LIMIT offset+limit,
+ * and cuts the page from the merged rows. Copies have no actions: the action
+ * join matches local rows only, so an action filter treats a copy as a result
+ * with no action.
+ */
+async function searchWithCopies(
+  sql: Sql,
+  p: SearchParams,
+  q: {
+    scoreSel: PendingQuery<Row[]>; distExpr: PendingQuery<Row[]>;
+    orderBy: PendingQuery<Row[]>; kind: OrderKind;
+    exchange: NonNullable<SearchParams['exchange']>;
+  },
+): Promise<SearchResult> {
+  const locals = q.exchange.localNetworks;
+  const withLatest = p.action ? latestActionCte(sql, p.item_network, p.action.anchorId) : sql``;
+  const joinLatest = p.action
+    ? sql`LEFT JOIN latest l ON l.partner = s.item_id AND s.item_network = ${p.item_network}`
+    : sql``;
+  const actionSel = p.action?.include
+    ? sql`, l.action_type, l.action_status, l.created_at AS action_created_at, l.updated_at AS action_updated_at`
+    : sql``;
+  const from = sql`item_search s JOIN items i USING (item_network, item_domain, item_type, item_id)`;
+  const select = sql`
+    SELECT s.item_network, s.item_domain, s.item_type, s.item_id::text AS item_id,
+           i.item_state, i.item_locations, i.item_instance_url, i.item_schema_url,
+           i.created_at, i.updated_at, i.created_by, i.lifecycle_status,
+           s.indexed_at, (s.item_network = ${p.item_network}) AS is_local,
+           ${q.scoreSel} AS score,
+           ${q.distExpr} AS "distanceMeters"
+           ${actionSel}`;
+  // Rows are returned as stored: a copy's item_network is the exchange that
+  // holds it and its created_by is 'system'.
+  const toRow = (r: RawRow) => toSearchRow(r);
+
+  const allWhere = buildWhere(sql, p, networkScope(sql, p, locals, 'all'));
+  const [{ total: totalAll, totalLocal }] = await sql<{ total: number; totalLocal: number }[]>`
+    ${withLatest}
+    SELECT count(*)::int AS total, (count(*) FILTER (WHERE s.item_network = ${p.item_network}))::int AS "totalLocal"
+    FROM ${from} ${joinLatest} WHERE ${allWhere}`;
+  const totalOther = totalAll - totalLocal;
+
+  // One part only: this network's records, or copies only.
+  if (q.exchange.scope !== 'all') {
+    const which = q.exchange.scope === 'local' ? 'local' : 'copies';
+    const raw = await sql<RawRow[]>`
+      ${withLatest}
+      ${select}
+      FROM ${from} ${joinLatest}
+      WHERE ${buildWhere(sql, p, networkScope(sql, p, locals, which))}
+      ORDER BY ${q.orderBy}
+      LIMIT ${p.limit} OFFSET ${p.offset}`;
+    const total = which === 'local' ? totalLocal : totalOther;
+    return { rows: raw.map(toRow), total, totalLocal, totalOther };
+  }
+
+  const total = totalAll;
+  if (q.exchange.order === 'merged') {
+    const raw = await sql<RawRow[]>`
+      ${withLatest}
+      ${select}
+      FROM ${from} ${joinLatest}
+      WHERE ${allWhere}
+      ORDER BY ${q.orderBy}
+      LIMIT ${p.limit} OFFSET ${p.offset}`;
+    return { rows: raw.map(toRow), total, totalLocal, totalOther };
+  }
+
+  const part = (which: 'local' | 'copies') => sql`
+    ${select}
+    FROM ${from} ${joinLatest}
+    WHERE ${buildWhere(sql, p, networkScope(sql, p, locals, which))}
+    ORDER BY ${q.orderBy}
+    LIMIT ${p.offset + p.limit}`;
+  const raw = await sql<RawRow[]>`
+    ${withLatest}
+    SELECT d.* FROM ((${part('local')}) UNION ALL (${part('copies')})) d
+    ORDER BY ${buildMergedOrderBy(sql, q.kind, true)}
+    LIMIT ${p.limit} OFFSET ${p.offset}`;
+  return { rows: raw.map(toRow), total, totalLocal, totalOther };
+}
+
+export async function searchItems(sql: Sql, p: SearchParams): Promise<SearchResult> {
+  const vecLiteral = p.queryVector ? `[${p.queryVector.join(',')}]` : null;
+
+  const scoreSel = vecLiteral
+    ? sql`(1 - (s.embedding <=> ${vecLiteral}::vector))::float8`
+    : sql`NULL::float8`;
+
+  const distCenter = distanceCenter(p);
+  const distExpr = distCenter
+    ? sql`ST_Distance(
+        s.geo,
+        ST_SetSRID(ST_MakePoint(${distCenter.lng}, ${distCenter.lat}), 4326)::geography
+      )::float8`
+    : sql`NULL::float8`;
+
+  const kind = orderKind(p, !!vecLiteral, !!distCenter);
+  const orderBy = buildOrderBy(sql, kind, vecLiteral, distExpr);
+  if (p.exchange?.withCopies) {
+    return searchWithCopies(sql, p, { scoreSel, distExpr, orderBy, kind, exchange: p.exchange });
+  }
+
+  const where = buildWhere(sql, p);
+  const withLatest = p.action ? latestActionCte(sql, p.item_network, p.action.anchorId) : sql``;
+  const joinLatest = p.action ? sql`LEFT JOIN latest l ON l.partner = s.item_id` : sql``;
+  const actionSel = p.action?.include
+    ? sql`, l.action_type, l.action_status, l.created_at AS action_created_at, l.updated_at AS action_updated_at`
+    : sql``;
+
+  const raw = await sql<RawRow[]>`
+    ${withLatest}
+    SELECT s.item_network, s.item_domain, s.item_type, s.item_id::text AS item_id,
+           i.item_state, i.item_locations,
+           i.item_instance_url, i.item_schema_url,
+           i.created_at, i.updated_at, i.created_by, i.lifecycle_status,
+           ${scoreSel} AS score,
+           ${distExpr} AS "distanceMeters"
+           ${actionSel}
+    FROM item_search s
+    JOIN items i USING (item_network, item_domain, item_type, item_id)
+    ${joinLatest}
+    WHERE ${where}
+    ORDER BY ${orderBy}
+    LIMIT ${p.limit} OFFSET ${p.offset}`;
+
+  const rows = raw.map(toSearchRow);
+  const exchange = p.exchange;
 
   const [{ total }] = await sql<{ total: number }[]>`
     ${withLatest}
@@ -353,5 +487,5 @@ export async function searchItems(sql: Sql, p: SearchParams): Promise<{ rows: Se
     ${joinLatest}
     WHERE ${where}`;
 
-  return { rows, total };
+  return exchange ? { rows, total, totalLocal: total, totalOther: 0 } : { rows, total };
 }

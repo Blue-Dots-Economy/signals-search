@@ -238,12 +238,24 @@ function checkBboxClauses(intent: IntentFields, ctx: z.RefinementCtx): void {
   }
 }
 
-export const IntentSchema = IntentFieldsSchema.superRefine((intent, ctx) => {
+function checkIntent(intent: IntentFields, ctx: z.RefinementCtx): void {
   checkActionAnchor(intent, ctx);
   checkAnchorlessSpatial(intent, ctx);
   checkAddressClauses(intent, ctx);
   checkBboxClauses(intent, ctx);
-});
+}
+
+export const IntentSchema = IntentFieldsSchema.superRefine(checkIntent);
+
+// /v2/discover intent: /v1/search's plus `exchangeScope`. With exchange enabled,
+// for the exchange's network: `all` (default) this network's records and copies
+// from other exchanges, `local` this network's only, `other` copies only.
+// Inside intent so cacheKey() covers it.
+export const ExchangeScopeSchema = z.enum(['all', 'local', 'other']);
+export type ExchangeScope = z.infer<typeof ExchangeScopeSchema>;
+export const DiscoverIntentSchema = IntentFieldsSchema.extend({
+  exchangeScope: ExchangeScopeSchema.optional(),
+}).superRefine(checkIntent);
 
 export const PaginationSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
@@ -255,6 +267,13 @@ export const SearchRequestSchema = z.object({
   message: z.object({ intent: IntentSchema, pagination: PaginationSchema }),
 });
 export type SearchRequest = z.infer<typeof SearchRequestSchema>;
+
+/** POST /v2/discover body: /v1/search's, with `exchangeScope` in intent. */
+export const DiscoverRequestSchema = z.object({
+  context: ContextSchema,
+  message: z.object({ intent: DiscoverIntentSchema, pagination: PaginationSchema }),
+});
+export type DiscoverRequest = z.infer<typeof DiscoverRequestSchema>;
 
 // POST /v1/search/flat body: a flat record of dot-delimited paths, validated
 // against SearchRequestSchema after unflattening.
@@ -301,6 +320,46 @@ export const SearchResponseSchema = z.object({
   }),
 });
 export type SearchResponse = z.infer<typeof SearchResponseSchema>;
+
+// /v2/discover result: the same fields as /v1/search's. A copy is returned as
+// stored: item_network is the exchange that holds it, created_by is 'system'.
+export const DiscoverItemResultSchema = ItemResultSchema;
+
+export const DiscoverResponseSchema = z.object({
+  context: ContextSchema,
+  message: z.object({
+    items: z.array(DiscoverItemResultSchema),
+    meta: z.object({
+      total: z.number(),
+      limit: z.number(),
+      offset: z.number(),
+      sort_applied: SortModeSchema,
+      // With exchange enabled: how many of `total` are local records and copies.
+      totalLocal: z.number().optional(),
+      totalOther: z.number().optional(),
+    }),
+    resolvedLocation: ResolvedLocationSchema.optional(),
+  }),
+});
+export type DiscoverResponse = z.infer<typeof DiscoverResponseSchema>;
+
+// /v2/discover called with the Exchange Adapter's key: one page of this
+// exchange's shareable records for another exchange to copy. Public fields
+// only, no owner.
+export const SyncItemSchema = ItemResultSchema.pick({
+  item_network: true, item_domain: true, item_type: true, item_id: true,
+  item_state: true, item_locations: true, item_instance_url: true, item_schema_url: true,
+  created_at: true, updated_at: true, lifecycle_status: true,
+});
+
+export const SyncResponseSchema = z.object({
+  context: ContextSchema,
+  message: z.object({
+    items: z.array(SyncItemSchema),
+    meta: z.object({ total: z.number(), limit: z.number(), offset: z.number() }),
+  }),
+});
+export type SyncResponse = z.infer<typeof SyncResponseSchema>;
 
 // A reference to one indexed item (its composite PK). `network` is per ref
 // because source and target may be in different networks, gated by the

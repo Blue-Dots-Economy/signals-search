@@ -12,6 +12,29 @@ describe('NetworkRegistry', () => {
       { path: 'services_offered', weight: 1 },
     ]);
   });
+  it('reads guardian_consent_required per domain, failing closed when unknown', () => {
+    expect(reg.guardianConsentRequired('purple_dot', 'seeker')).toBe(true);
+    expect(reg.guardianConsentRequired('purple_dot', 'provider')).toBe(false);
+    expect(reg.guardianConsentRequired('purple_dot', 'aggregator')).toBe(true);
+    expect(reg.guardianConsentRequired('nope', 'seeker')).toBe(true);
+  });
+
+  it('lists the configured networks; any other item_network is an exchange id', () => {
+    expect(reg.networkIds().sort()).toEqual(['action_rules', 'purple_dot']);
+    expect(reg.networkOf('purple_dot')).toBe('purple_dot');
+    expect(reg.networkOf('exchange-b.local')).toBe('exchange-b.local');
+  });
+
+  it('maps an exchange id to the exchange network, and refuses an unknown one', async () => {
+    const withExchange = await loadNetworkRegistry('test/fixtures/networks', { exchangeNetworkId: 'purple_dot' });
+    expect(withExchange.networkOf('exchange-b.local')).toBe('purple_dot');
+    expect(withExchange.networkOf('action_rules')).toBe('action_rules');
+    expect(withExchange.vectorizeFields(withExchange.networkOf('exchange-b.local'), 'provider', 'profile_1.0'))
+      .toEqual(reg.vectorizeFields('purple_dot', 'provider', 'profile_1.0'));
+    await expect(loadNetworkRegistry('test/fixtures/networks', { exchangeNetworkId: 'blue_dot' }))
+      .rejects.toThrow(/EXCHANGE_NETWORK_ID=blue_dot/);
+  });
+
   it('allows seeker -> provider per the actions matrix', () => {
     expect(reg.isInteractionAllowed('purple_dot', 'seeker', 'provider')).toBe(true);
   });

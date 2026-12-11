@@ -224,6 +224,44 @@ Error responses:
 - `404 RELEVANCE_ITEMS_NOT_INDEXED` — either item is missing, not `live`, or has no embedding.
 - `409 RELEVANCE_NOT_COMPARABLE` — the items were embedded with different model versions (e.g. mid model migration), so cosine is meaningless.
 
+## Blue Dots Exchange — records from other exchanges
+
+`POST /v1/search` and `/v1/search/flat` are unchanged: this exchange's records only. Records copied from other exchanges are served by a new version, `POST /v2/discover` and `/v2/discover/flat`. An API change goes under a new version path; `/v1/search` keeps its contract until its callers have moved to v2, and is then removed.
+
+With `EXCHANGE_ENABLED=true`, an exchange holds copies of other exchanges' shareable records and searches them like its own. A copy is an `items` row whose `item_network` is the id of the exchange it came from, in that exchange's own partition (`i_p_<exchange>`, created on its first publish), owned by the `system` user, with `expires_at` set:
+
+```mermaid
+flowchart LR
+  pub["POST /v1/publish"] -->|records| it[("items<br/>partition per exchange")]
+  pub -->|new or changed| q[(signals:item-events, with local records)]
+  q --> w[Worker: processEvent]
+  w --> is[(item_search)]
+  v1["POST /v1/search"] -->|item_network = network| is
+  v2["POST /v2/discover"] -->|network or a copy| is
+```
+
+| Endpoint | Caller | What it does |
+|---|---|---|
+| `POST /v1/search` | Any API key | This exchange's records only, as before |
+| `POST /v2/discover` | Any key but the Adapter's | `/v1/search` plus copies, for the exchange's network (`EXCHANGE_NETWORK_ID`), under the same filters, sorts and paging. Results have `/v1/search`'s fields, as stored: a copy's `item_network` is the exchange that holds it and its `created_by` is `system`; `meta` adds `totalLocal` and `totalOther`. `intent.exchangeScope`: `all` (default), `local` (this network only) or `other` (copies only); `meta.totalLocal` and `totalOther` always count both. |
+| `POST /v2/discover` | Exchange Adapter (key owner `EXCHANGE_ADAPTER_USER_ID`) | Sync: one page of this exchange's live records of one type, in `item_id` order, public fields plus the masks that reveal nothing beyond a first letter (name, location, dates, address, age/gender, URLs; phone, email, government id and other private text are held back), no owner; locations keep their coordinates but lose their `label` when the location field is private; the intent is ignored. In a domain with `guardian_consent_required`, a profile is shared only when its owner's age is known and above 18. Copies are never shared on. |
+| `POST /v1/publish` | Exchange Adapter only | Stores a page of another exchange's records in `items`, kept to public fields and unlabelled private locations, with `expires_at = now + ttlSeconds`; queues new or changed records for the worker. `complete: true` on the run's last page deletes that exchange's records of the scope the run did not refresh. Refused: a source id that is this exchange, a network id, or one whose partition name is taken (`400 INVALID_EXCHANGE_ID`); per record, an `item_id` already held under another network or exchange (`rejected[]`, `ID_IN_USE`). |
+| `DELETE /v1/exchanges/:exchangeId/records` | Exchange Adapter only | Deletes that exchange's index rows, then detaches and drops its partitions. A network id or this exchange's id is refused. |
+
+Copies follow the local indexing path: their own queue (so a large sync does not delay local records), the same `processEvent` and `indexItem` (no embed when the content hash is unchanged), the same sweep for lost events, and a worker job that deletes expired copies every `EXCHANGE_EXPIRY_INTERVAL_MS`. A copy's schema and vectorize fields are those of `EXCHANGE_NETWORK_ID`. Expired copies are never returned.
+
+| Setting | Default | Use |
+|---|---|---|
+| `EXCHANGE_ENABLED` | `false` | Turns on everything in this section |
+| `EXCHANGE_ID` | - | This exchange's id; publish refuses it as a source. Required when enabled. |
+| `EXCHANGE_ADAPTER_USER_ID` | - | Owner of the Exchange Adapter's API key, the only caller of sync, publish and purge. Required when enabled. |
+| `EXCHANGE_NETWORK_ID` | `blue_dot` | The one network this exchange serves; must be a configured network. Copies belong to it. |
+| `DISCOVER_RESULT_ORDER` | `merged` | `merged`: one ranking over local records and copies; `own_first`: local results, then copies |
+| `EXCHANGE_PUBLISH_MAX_RECORDS` | `100` | Records per publish call |
+| `EXCHANGE_EXPIRY_INTERVAL_MS` | `300000` | How often expired copies are deleted |
+
+`items.expires_at` and the `system` user are defined in Signals-DPG (migration `0021_items_copies`). signals-search creates and drops copy partitions, so its database user must own `items` (in the charts it is `dpg`, the same user as Signals-DPG).
+
 ## Operations
 
 Both processes expose HTTP liveness/readiness probes and shut down gracefully on `SIGTERM`/`SIGINT`.
@@ -238,7 +276,7 @@ Both processes expose HTTP liveness/readiness probes and shut down gracefully on
 ## Scope
 
 **In V1:** local single-instance search, ingestion worker, query API, embedding abstraction, Redis caching.
-**Not in V1:** cross-instance/federated search, Beckn/NFH catalog subscription, learned re-rankers, fine-grained per-caller authorization.
+**Not in V1:** live cross-instance/federated search (records from other exchanges are copied, see Blue Dots Exchange), Beckn/NFH catalog subscription, learned re-rankers, fine-grained per-caller authorization.
 
 ## Design docs
 
@@ -256,7 +294,7 @@ pnpm test        # vitest + testcontainers (Docker required; first run builds a 
 pnpm typecheck
 pnpm build       # tsc -> dist/ (+ copies migration SQL)
 pnpm worker      # ingestion worker (DATABASE_URL, REDIS_URL, EMBEDDING_BASE_URL, NETWORK_CONFIG_PATH); also binds a health port on WORKER_HEALTH_PORT
-pnpm api         # query API on API_PORT (same env); serves POST /v1/search, /v1/search/flat, /v1/relevance and GET /health, /ready
+pnpm api         # query API on API_PORT (same env); serves POST /v1/search, /v1/search/flat, /v2/discover, /v2/discover/flat, /v1/relevance, and with exchange on /v1/publish, DELETE /v1/exchanges/:id/records; GET /health, /ready
 ```
 
 Tests use Testcontainers; ensure Docker is running. The Postgres test image (`test/docker/Dockerfile.postgres`) bundles pgvector + PostGIS. See `.env.example` for all config. Note `RUN_MIGRATIONS` defaults to **off** — the worker assumes the `item_search` schema already exists (owned by Signals-DPG in prod) and fails fast if not; set `RUN_MIGRATIONS=true` for local/dev to apply the bundled migration.

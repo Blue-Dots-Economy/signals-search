@@ -12,7 +12,7 @@ async function main() {
   const sql = createApiSqlClient(cfg.databaseUrl);
   const redis = new Redis(cfg.redisUrl);
   const embedder = new OpenAiCompatibleEmbedder(cfg.embedding);
-  const registry = await loadNetworkRegistry(cfg.networkConfigPath);
+  const registry = await loadNetworkRegistry(cfg.networkConfigPath, { exchangeNetworkId: cfg.exchange?.networkId });
   const geocoder = cfg.geocode
     ? new SignalsGeocoder({
         baseUrl: cfg.geocode.baseUrl,
@@ -26,7 +26,7 @@ async function main() {
       })
     : undefined;
   const app = buildServer({
-    deps: { sql, redis, embedder, registry, rerank: cfg.rerank, cacheTtlSeconds: cfg.cache.ttlSeconds, embeddingDim: cfg.embedding.dim, defaultDistanceMeters: cfg.search.defaultDistanceMeters, geocoder, radiusByPrecision: cfg.search.radiusByPrecision },
+    deps: { sql, redis, embedder, registry, rerank: cfg.rerank, cacheTtlSeconds: cfg.cache.ttlSeconds, embeddingDim: cfg.embedding.dim, defaultDistanceMeters: cfg.search.defaultDistanceMeters, geocoder, radiusByPrecision: cfg.search.radiusByPrecision, exchange: cfg.exchange, resultOrder: cfg.discover.resultOrder },
     apiReference: cfg.apiReference,
   });
   if (!geocoder) app.log.info('text-address search disabled: geocoding is not configured');

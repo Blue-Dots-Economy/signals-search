@@ -1,13 +1,14 @@
 import postgres from 'postgres';
 import { Redis } from 'ioredis';
 import { loadConfig } from '../config.js';
-import { runMigrations, assertSchemaReady } from '../db/migrate.js';
+import { runMigrations, assertSchemaReady, assertExchangeSchemaReady } from '../db/migrate.js';
 import { ItemSearchRepo, ITEM_SEARCH_VECTOR_DIM } from '../db/item_search_repo.js';
 import { OpenAiCompatibleEmbedder } from '../embedding/provider.js';
-import { ensureConsumerGroup, readBatch, ackMessages, reclaimPending, getDeliveryCount, parkToDlq } from '../ingest/stream_consumer.js';
+import { ensureConsumerGroup, readBatch, ackMessages, reclaimPending, getDeliveryCount, parkToDlq, type ItemEvent } from '../ingest/stream_consumer.js';
 import { composeModelVersion } from '../ingest/model_version.js';
 import { processEvent } from './process_event.js';
 import { runSweep, sweepOrphans } from '../ingest/sweep.js';
+import { deleteExpiredCopies } from '../exchange/expiry.js';
 import { loadNetworkRegistry } from '../config/network_registry.js';
 import { makeGuarded } from './guarded.js';
 import { WorkerHeartbeat, startWorkerHealthServer } from './health.js';
@@ -29,16 +30,21 @@ async function main() {
     cfg.embedding.dim,
     cfg.embedding.servingVersion,
   );
-  const registry = await loadNetworkRegistry(cfg.networkConfigPath);
-  const fieldsFor = (n: string, d: string, t: string) => registry.vectorizeFields(n, d, t);
+  const exchange = cfg.exchange;
+  const registry = await loadNetworkRegistry(cfg.networkConfigPath, { exchangeNetworkId: exchange?.networkId });
+  // A copy's item_network is the exchange it came from: its vectorize fields
+  // are those of this exchange's network.
+  const fieldsFor = (n: string, d: string, t: string) => registry.vectorizeFields(registry.networkOf(n), d, t);
 
   if (cfg.runMigrations) {
     await runMigrations(cfg.databaseUrl);
   } else {
     await assertSchemaReady(cfg.databaseUrl);
+    if (exchange) await assertExchangeSchemaReady(cfg.databaseUrl);
   }
   await ensureConsumerGroup(redis, cfg.ingest.stream, cfg.ingest.consumerGroup);
 
+  // Copies are items rows, so the sweep covers them too.
   const sweep = async () => {
     try {
       await runSweep({ sql, repo, embedder, fieldsFor, modelVersion, batchSize: cfg.sweep.batchSize });
@@ -50,6 +56,16 @@ async function main() {
   await sweep();
   const guardedSweep = makeGuarded(sweep);
   const sweepTimer = setInterval(guardedSweep, cfg.sweep.intervalMs);
+
+  const expire = async () => {
+    try {
+      const deleted = await deleteExpiredCopies(sql, registry.networkIds());
+      if (deleted > 0) console.log('expired copies deleted', deleted);
+    } catch (err) {
+      console.error('expiry failed', err);
+    }
+  };
+  const expiryTimer = exchange ? setInterval(makeGuarded(expire), exchange.expiryIntervalMs) : undefined;
 
   // A wedged loop turns /ready into a 503 instead of looking healthy forever.
   const heartbeat = new WorkerHeartbeat(cfg.worker.heartbeatStaleMs);
@@ -65,43 +81,63 @@ async function main() {
   process.on('SIGTERM', () => requestStop('SIGTERM'));
   process.on('SIGINT', () => requestStop('SIGINT'));
 
-  while (!stopping) {
-    heartbeat.mark();
+  type Source = {
+    stream: string; dlqStream: string;
+    handle: (event: ItemEvent) => Promise<void>;
+  };
+  const sources: Source[] = [{
+    stream: cfg.ingest.stream, dlqStream: cfg.ingest.dlqStream,
+    handle: (event) => processEvent({ event, sql, repo, embedder, fieldsFor, modelVersion }),
+  }];
+  // Copies are queued on the same stream, with their stored key
+  // (item_network = the source exchange), and indexed by the same path.
+  // Each source blocks in turn, so the total block per pass stays near 5s.
+  const blockMs = Math.floor(5000 / sources.length);
+  const { consumerGroup: group, consumerName, pelMinIdleMs, dlqMaxLen, maxDeliveries } = cfg.ingest;
+
+  const drain = async ({ stream, dlqStream, handle }: Source) => {
     // Reclaimed (stranded by a dead consumer) and fresh messages share the same
     // idempotent process+ack path.
-    const reclaimed = await reclaimPending(
-      redis, cfg.ingest.stream, cfg.ingest.consumerGroup, cfg.ingest.consumerName, cfg.ingest.pelMinIdleMs, 50,
-    ).catch((err) => { console.error('reclaimPending failed', err); return []; });
-    const fresh = await readBatch(redis, cfg.ingest.stream, cfg.ingest.consumerGroup, cfg.ingest.consumerName, 50, 5000);
-    const { stream, consumerGroup: group, dlqStream, dlqMaxLen, maxDeliveries } = cfg.ingest;
+    const reclaimed = await reclaimPending(redis, stream, group, consumerName, pelMinIdleMs, 50)
+      .catch((err) => { console.error('reclaimPending failed', stream, err); return []; });
+    const fresh = await readBatch(redis, stream, group, consumerName, 50, blockMs);
     for (const msg of [...reclaimed, ...fresh]) {
       // Schema-invalid events are permanent poison: dead-letter and ack at once.
       if (msg.event === null) {
-        console.error('invalid ingestion event; dead-lettering', msg.id, msg.parseError);
+        console.error('invalid ingestion event; dead-lettering', stream, msg.id, msg.parseError);
         await parkToDlq(redis, dlqStream, dlqMaxLen, msg, `invalid: ${msg.parseError ?? 'unknown'}`);
         await ackMessages(redis, stream, group, [msg.id]);
         continue;
       }
       try {
-        await processEvent({ event: msg.event, sql, repo, embedder, fieldsFor, modelVersion });
+        await handle(msg.event);
         await ackMessages(redis, stream, group, [msg.id]);
       } catch (err) {
         // Left unacked to retry, until maxDeliveries: then it is dead-lettered so
         // a reliably failing message cannot loop forever burning embeds.
         const deliveries = await getDeliveryCount(redis, stream, group, msg.id).catch(() => 0);
         if (deliveries >= maxDeliveries) {
-          console.error('processEvent failed >= maxDeliveries; dead-lettering', msg.id, deliveries, err);
+          console.error('event failed >= maxDeliveries; dead-lettering', stream, msg.id, deliveries, err);
           await parkToDlq(redis, dlqStream, dlqMaxLen, msg, `failed after ${deliveries} deliveries: ${err instanceof Error ? err.message : String(err)}`);
           await ackMessages(redis, stream, group, [msg.id]);
         } else {
-          console.error('processEvent failed; leaving unacked for retry', msg.id, deliveries, err);
+          console.error('event failed; leaving unacked for retry', stream, msg.id, deliveries, err);
         }
       }
       heartbeat.mark();
     }
+  };
+
+  while (!stopping) {
+    heartbeat.mark();
+    for (const source of sources) {
+      if (stopping) break;
+      await drain(source);
+    }
   }
 
   clearInterval(sweepTimer);
+  if (expiryTimer) clearInterval(expiryTimer);
   await new Promise<void>((resolve) => healthServer.close(() => resolve()));
   await redis.quit().catch(() => redis.disconnect());
   await sql.end({ timeout: 5 });

@@ -2,9 +2,9 @@
   "id": "purple_dot",
   "display_name": "Purple Dot",
   "domains": [
-    { "id": "seeker", "item_schemas": { "profile_1.0": { "properties": { "needs": { "type": "string", "vectorize": true } } } } },
+    { "id": "seeker", "guardian_consent_required": true, "item_schemas": { "profile_1.0": { "properties": { "needs": { "type": "string", "vectorize": true } } } } },
     {
-      "id": "provider",
+      "id": "provider", "guardian_consent_required": false,
       "item_schemas": {
         "profile_1.0": {
           "properties": {
