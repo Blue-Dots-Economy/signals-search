@@ -41,7 +41,7 @@ const PublishResponseSchema = z.object({
   accepted: z.number().int(),
   unchanged: z.number().int(),
   deleted: z.number().int(),
-  rejected: z.array(z.object({ item_id: z.string(), reason: z.string() })),
+  rejected: z.array(z.object({ item_id: z.string(), reason: z.string(), fields: z.array(z.string()).optional() })),
 });
 
 /** Sync, publish and purge accept only the Exchange Adapter's API key. */

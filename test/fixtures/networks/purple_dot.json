@@ -10,9 +10,9 @@
           "properties": {
             "service_details": { "type": "string", "vectorize": true, "vector_weight": 2 },
             "services_offered": { "type": "array", "vectorize": true },
-            "provider_category": { "type": "string" },
+            "provider_category": {"type": "string", "enum": ["NGO / Trust", "Private", "NGO"]},
             "contact_phone": { "type": "string", "private": true }
-          }
+          }, "required": ["service_details", "contact_phone"]
         }
       }
     }

@@ -4,6 +4,7 @@ import type { NetworkRegistry } from '../config/network_registry.js';
 import type { ItemLocation } from '../db/item_search_repo.js';
 import { cacheKey } from '../api/result_cache.js';
 import { publicLocations, publicState } from './shareable.js';
+import { checkAgainstSchema } from './validate.js';
 import { ensureCopyPartition, SYSTEM_USER_ID } from './partition.js';
 
 export type Scope = { item_network: string; item_domain: string; item_type: string };
@@ -32,7 +33,8 @@ export type PublishResult = {
   accepted: number;
   unchanged: number;
   deleted: number;
-  rejected: { item_id: string; reason: string }[];
+  /** `fields` lists what made a record `SCHEMA_INVALID` (R1.9), as `<path>: <reason>`. */
+  rejected: { item_id: string; reason: string; fields?: string[] }[];
 };
 
 export type PublishDeps = { sql: Sql; redis: Redis; registry: NetworkRegistry; stream: string };
@@ -84,9 +86,16 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
     } else if (r.lifecycle_status !== 'live') {
       result.rejected.push({ item_id: r.item_id, reason: 'NOT_LIVE' });
     } else {
+      // Public fields first (R1.6), then the shape of what is left against the
+      // target schema (R1.9): a record a mapping left invalid is not stored.
+      const checked = checkAgainstSchema(publicState(r.item_state, schema) ?? {}, schema);
+      if (checked.invalid.length > 0) {
+        result.rejected.push({ item_id: r.item_id, reason: 'SCHEMA_INVALID', fields: checked.invalid });
+        continue;
+      }
       valid.push({
         ...r,
-        item_state: publicState(r.item_state, schema) ?? {},
+        item_state: checked.state,
         item_locations: publicLocations(r.item_locations ?? [], schema),
       });
     }

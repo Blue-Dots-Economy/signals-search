@@ -123,6 +123,35 @@ describe('POST /v1/publish', () => {
     expect(row.item_locations).toEqual([{ lat: 12.9, lng: 77.6 }]);
   });
 
+  it('rejects a record the target schema does not accept and stores the rest of the page (R1.9)', async () => {
+    const good = randomUUID(); const badEnum = randomUUID(); const noRequired = randomUUID();
+    const res = await publish(page([
+      // contact_phone is required but private: never shared, so it may be absent.
+      record(good, { service_details: 'speech therapy', provider_category: 'Private' }),
+      record(badEnum, { service_details: 'speech therapy', provider_category: 'Hospital' }),
+      record(noRequired, { provider_category: 'NGO' }),
+    ]));
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      accepted: 1, unchanged: 0, deleted: 0,
+      rejected: [
+        { item_id: badEnum, reason: 'SCHEMA_INVALID', fields: ['provider_category: not an allowed value'] },
+        { item_id: noRequired, reason: 'SCHEMA_INVALID', fields: ['service_details: required'] },
+      ],
+    });
+    const stored = await sql<{ item_id: string }[]>`
+      SELECT item_id::text AS item_id FROM items WHERE item_id IN (${good}, ${badEnum}, ${noRequired})`;
+    expect(stored.map((r) => r.item_id)).toEqual([good]);
+  });
+
+  it('keeps a mask a mapping put into a public field, even one with an enum (R1.9 G9)', async () => {
+    const id = randomUUID();
+    const res = await publish(page([record(id, { service_details: 'speech therapy', provider_category: 'P***' })]));
+    expect(res.json()).toMatchObject({ accepted: 1, rejected: [] });
+    const [row] = await sql<{ item_state: Record<string, unknown> }[]>`SELECT item_state FROM items WHERE item_id = ${id}`;
+    expect(row.item_state).toEqual({ service_details: 'speech therapy', provider_category: 'P***' });
+  });
+
   it('stores new records in items under the source exchange, owned by system, with an expiry, and queues them', async () => {
     const id = randomUUID();
     const res = await publish(page([record(id, { service_details: 'speech therapy', contact_phone: '987***', name: 'X', undeclared: 1 })]));
