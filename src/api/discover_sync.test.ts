@@ -27,14 +27,13 @@ async function item(id: string, domain: string, owner: string | null, state: Rec
     VALUES (${NET}, ${domain}, 'profile_1.0', ${id}, ${h.sql.json(state)}, ${h.sql.json([{ lat: 12.9, lng: 77.6, label: 'Koramangala' }])}, ${`https://a/items/${id}`}, 'https://schema/p', ${owner}, ${lifecycle})`;
 }
 
-// The Adapter's key alone makes /v2/discover a sync: the body is an ordinary
-// discover, and its intent is ignored.
-function sync(target: FastifyInstance, domain: string, pagination = { limit: 20, offset: 0 }, url = '/v2/discover') {
+// The Adapter asks for a sync with message.sync: true; the intent is ignored.
+function sync(target: FastifyInstance, domain: string, pagination = { limit: 20, offset: 0 }, url = '/v2/discover', asSync = true) {
   return target.inject({
     method: 'POST', url, headers: { 'x-api-key': KEY },
     payload: {
       context: { messageId: 'm', networkId: NET, domain, itemType: 'profile_1.0' },
-      message: { intent: { textSearch: 'ignored' }, pagination },
+      message: { intent: { textSearch: 'ignored' }, pagination, ...(asSync ? { sync: true } : {}) },
     },
   });
 }
@@ -101,7 +100,7 @@ describe('POST /v2/discover with the Exchange Adapter\'s key (sync)', () => {
       method: 'POST', url: '/v2/discover', headers: { 'x-api-key': KEY },
       payload: {
         context: { messageId: 'm', networkId: NET, domain: 'seeker', itemType: 'profile_1.0' },
-        message: { intent: { exchangeScope: 'other' }, pagination: { limit: 20, offset: 0 } },
+        message: { intent: { exchangeScope: 'other' }, pagination: { limit: 20, offset: 0 }, sync: true },
       },
     });
     expect(ids(res)).toEqual(ids(await sync(h.app, 'seeker')));
@@ -112,21 +111,27 @@ describe('POST /v2/discover with the Exchange Adapter\'s key (sync)', () => {
     const res = await h.app.inject({
       method: 'POST', url: '/v2/discover/flat', headers: { 'x-api-key': KEY },
       payload: { 'context.messageId': 'm', 'context.networkId': NET, 'context.domain': 'seeker', 'context.itemType': 'profile_1.0',
-        'message.intent.textSearch': 'ignored' },
+        'message.intent.textSearch': 'ignored', 'message.sync': true },
     });
     expect(ids(res)).toEqual([ADULT_A, ADULT_B]);
   });
 
-  it('another key gets the ordinary discover, not the sync', async () => {
+  it('refuses a sync to another key, never answering with a search', async () => {
     const res = await sync(notAdapter, 'seeker');
-    expect(res.statusCode).toBe(200);
-    expect(res.json().message.meta.sort_applied).toBeDefined();
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('SYNC_NOT_ALLOWED');
   });
 
-  it('without exchange the Adapter cannot be told apart: the ordinary discover', async () => {
+  it('refuses a sync with exchange off, never answering with a search', async () => {
     const res = await sync(noExchange, 'seeker');
-    expect(res.statusCode).toBe(200);
-    expect(res.json().message.meta.sort_applied).toBeDefined();
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('SYNC_NOT_ALLOWED');
+  });
+
+  it('refuses the Adapter\'s key without message.sync', async () => {
+    const res = await sync(h.app, 'seeker', { limit: 20, offset: 0 }, '/v2/discover', false);
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe('ADAPTER_SYNC_ONLY');
   });
 
   it('/v1/search never syncs, even for the Adapter\'s key', async () => {

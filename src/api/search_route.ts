@@ -460,9 +460,10 @@ const DISCOVER_DESCRIPTION =
   'results for the exchange\'s network include copies; intent.exchangeScope picks all (default), ' +
   'local (this network only) or other (copies only); meta.totalLocal and totalOther always count both. ' +
   'Results are returned as stored: a copy\'s item_network is the id of the ' +
-  'exchange that holds it and its created_by is system. Called with ' +
-  'the Exchange Adapter\'s key, it returns one page of this exchange\'s own shareable ' +
-  'records instead (sync: public fields only, no copies, intent ignored). ' + SEARCH_DESCRIPTION;
+  'exchange that holds it and its created_by is system. With message.sync: true, ' +
+  'which only the Exchange Adapter\'s key may send and its key must send, it returns one page of ' +
+  'this exchange\'s own shareable records instead (sync: public fields only, no copies, intent ' +
+  'ignored); any other caller asking for a sync, or the Adapter asking without it, gets 403. ' + SEARCH_DESCRIPTION;
 
 /**
  * `/v1/search` and `/v1/search/flat`: this exchange's records only, unchanged.
@@ -506,10 +507,20 @@ export function registerSearchRoute(app: FastifyInstance, deps: ApiDeps): void {
   });
 
   const discover = async (reply: FastifyReply, caller: Caller, body: DiscoverRequest) => {
-    // The Exchange Adapter is identified by its key's owner: it only ever syncs.
-    if (deps.exchange && caller.userId === deps.exchange.adapterUserId) {
-      return runSync(reply, deps, deps.exchange, body);
+    // A sync is asked for explicitly (message.sync) and answered only to the
+    // Exchange Adapter, whose key may only sync. Any other combination is
+    // refused, never answered with a search: with exchange off or a wrong
+    // EXCHANGE_ADAPTER_USER_ID the Adapter's sync fails instead of receiving
+    // search results to pass on.
+    const isAdapter = deps.exchange !== undefined && caller.userId === deps.exchange.adapterUserId;
+    const wantsSync = body.message.sync === true;
+    if (wantsSync && !isAdapter) {
+      return reply.code(403).send({ error: 'SYNC_NOT_ALLOWED', message: 'only the Exchange Adapter can ask for a sync' });
     }
+    if (isAdapter && !wantsSync) {
+      return reply.code(403).send({ error: 'ADAPTER_SYNC_ONLY', message: "the Exchange Adapter's key can only ask for a sync (message.sync: true)" });
+    }
+    if (wantsSync && deps.exchange) return runSync(reply, deps, deps.exchange, body);
     return runSearch(reply, deps, body, 'v2');
   };
 

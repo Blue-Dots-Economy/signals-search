@@ -271,7 +271,12 @@ export type SearchRequest = z.infer<typeof SearchRequestSchema>;
 /** POST /v2/discover body: /v1/search's, with `exchangeScope` in intent. */
 export const DiscoverRequestSchema = z.object({
   context: ContextSchema,
-  message: z.object({ intent: DiscoverIntentSchema, pagination: PaginationSchema }),
+  message: z.object({
+    intent: DiscoverIntentSchema,
+    pagination: PaginationSchema,
+    // Set by the Exchange Adapter only: answer with the sync, not a search.
+    sync: z.boolean().optional(),
+  }),
 });
 export type DiscoverRequest = z.infer<typeof DiscoverRequestSchema>;
 
