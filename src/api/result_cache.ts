@@ -23,16 +23,18 @@ function stableStringify(v: unknown): string {
   return JSON.stringify(v);
 }
 
+const KEY_PREFIX = 'search:v2:';
+
 export function cacheKey(normalizedRequest: unknown): string {
   return createHash('sha256').update(stableStringify(normalizedRequest)).digest('hex');
 }
 
 export async function getCached<T>(redis: Redis, key: string): Promise<T | null> {
-  const raw = await redis.get(`search:${key}`);
+  const raw = await redis.get(`${KEY_PREFIX}${key}`);
   return raw ? (JSON.parse(raw) as T) : null;
 }
 
 export async function setCached(redis: Redis, key: string, value: unknown, ttlSeconds: number): Promise<void> {
   if (ttlSeconds <= 0) return;
-  await redis.set(`search:${key}`, JSON.stringify(value), 'EX', ttlSeconds);
+  await redis.set(`${KEY_PREFIX}${key}`, JSON.stringify(value), 'EX', ttlSeconds);
 }
