@@ -23,7 +23,7 @@ const noRedis = { get: async () => null, set: async () => 'OK' } as any;
 
 beforeAll(async () => {
   pg = await startPostgres(); const url = pg.getConnectionUri(); await runMigrations(url); sql = sqlClient(url);
-  await sql`CREATE TABLE items (item_network text,item_domain text,item_type text,item_id uuid,item_state jsonb NOT NULL DEFAULT '{}',item_locations jsonb NOT NULL DEFAULT '[]',lifecycle_status text NOT NULL DEFAULT 'live',item_instance_url text,item_schema_url text,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),created_by text,PRIMARY KEY (item_network,item_domain,item_type,item_id))`;
+  await sql`CREATE TABLE items (item_network text,item_domain text,item_type text,item_id uuid,item_state jsonb NOT NULL DEFAULT '{}',item_locations jsonb NOT NULL DEFAULT '[]',lifecycle_status text NOT NULL DEFAULT 'live',verification_status text NOT NULL DEFAULT 'pending',item_instance_url text,item_schema_url text,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),created_by text,PRIMARY KEY (item_network,item_domain,item_type,item_id))`;
   await sql`INSERT INTO items (item_network,item_domain,item_type,item_id,item_state,item_locations,item_instance_url,item_schema_url,created_at,updated_at,created_by) VALUES (${base.item_network},${base.item_domain},${base.item_type},${A},'{"provider_category":"NGO / Trust","service_details":"speech therapy"}','[{"lat":12.93,"lng":77.62}]',NULL,'https://schema.example/profile.json','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z','user-a')`;
   // Seeker anchors: S1 co-located with A; S2 has no location.
   await sql`INSERT INTO items (item_network,item_domain,item_type,item_id,item_state,item_locations) VALUES
@@ -80,6 +80,14 @@ const anchorBody = (intent: Record<string, unknown>) => ({
 });
 
 describe('POST /v1/search — anchor + location (#21)', () => {
+  it('returns verification_status and honours intent.verified', async () => {
+    const send = (intent: Record<string, unknown>) => app.inject({ method: 'POST', url: '/v1/search', headers: { 'x-api-key': RAW }, payload: { ...body, message: { intent } } });
+    const plain = await send({ textSearch: 'speech therapy' });
+    expect(plain.json().message.items.map((i: { verification_status: string }) => i.verification_status)).toEqual(['pending']);
+    expect((await send({ textSearch: 'speech therapy', verified: true })).json().message.meta.total).toBe(0);
+    expect((await send({ textSearch: 'speech therapy', verified: false })).json().message.meta.total).toBe(1);
+    expect((await send({ textSearch: 'speech therapy', verified: 'yes' })).statusCode).toBe(400);
+  });
   it('(c) anchor only, no spatial → no geo filter, returns the candidate', async () => {
     const res = await app.inject({ method: 'POST', url: '/v1/search', headers: { 'x-api-key': RAW }, payload: anchorBody({ item: { id: S1 } }) });
     expect(res.statusCode).toBe(200);
