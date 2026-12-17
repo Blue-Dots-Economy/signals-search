@@ -103,8 +103,28 @@ export async function ensureCopyPartition(sql: Sql, exchangeId: string, domain: 
  * Returns how many copies were deleted.
  */
 export async function dropCopyPartition(sql: Sql, exchangeId: string): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await dropCopyPartitionOnce(sql, exchangeId);
+    } catch (err) {
+      if ((err as { code?: string }).code !== LOCK_NOT_AVAILABLE || attempt >= PURGE_LOCK_ATTEMPTS) throw err;
+      await new Promise((resolve) => setTimeout(resolve, PURGE_LOCK_RETRY_MS * attempt));
+    }
+  }
+}
+
+// DETACH and DROP lock the whole items table. Waiting behind a long query would
+// queue every other items query behind the purge, so the lock is given up after
+// a short wait and the purge is tried again.
+const PURGE_LOCK_TIMEOUT = '2s';
+const PURGE_LOCK_ATTEMPTS = 5;
+const PURGE_LOCK_RETRY_MS = 1000;
+const LOCK_NOT_AVAILABLE = '55P03';
+
+async function dropCopyPartitionOnce(sql: Sql, exchangeId: string): Promise<number> {
   const networkTable = itemPartitionName([exchangeId]);
   return sql.begin(async (tx) => {
+    await tx.unsafe(`SET LOCAL lock_timeout = '${PURGE_LOCK_TIMEOUT}'`);
     const [{ count }] = await tx<{ count: number }[]>`
       SELECT count(*)::int AS count FROM items WHERE item_network = ${exchangeId}`;
     await tx`DELETE FROM item_search WHERE item_network = ${exchangeId}`;
