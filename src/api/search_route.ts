@@ -18,6 +18,7 @@ import { cacheKey, getCached, setCached } from './result_cache.js';
 import { TeiReranker } from '../rerank/reranker.js';
 import { unflatten } from './unflatten.js';
 import { DEFAULT_RADIUS_BY_PRECISION, type ExchangeConfig } from '../config.js';
+import { ownFirst } from '../exchange/order.js';
 
 type ResolvedLocation = NonNullable<SearchResponse['message']['resolvedLocation']>;
 
@@ -113,6 +114,10 @@ async function runSync(
 ): Promise<FastifyReply> {
   const { context, message } = body;
   const { networkId, domain, itemType } = context;
+  // Only the exchange network's records take part in the exchange.
+  if (networkId !== exchange.networkId) {
+    return reply.code(404).send({ error: 'UNSERVED_DOMAIN', message: `${networkId} is not this exchange's network` });
+  }
   const schema = deps.registry.itemSchema(networkId, domain, itemType);
   if (!schema) {
     return reply.code(404).send({ error: 'UNSERVED_DOMAIN', message: `${networkId}/${domain}/${itemType} not served` });
@@ -359,6 +364,11 @@ async function runSearch(
       const order = await new TeiReranker({ baseUrl: deps.rerank.baseUrl, model: deps.rerank.model })
         .rerank(message.intent.textSearch, texts);
       ordered = order.map((i) => rows[i]);
+      // own_first holds after rerank too: rerank orders within local records
+      // and within copies, never across them.
+      if (exchange?.withCopies && exchange.order === 'own_first') {
+        ordered = ownFirst(ordered, exchange.localNetworks);
+      }
     }
     // Over-fetched from offset 0, so slice out the requested page.
     ordered = ordered.slice(pagination.offset, pagination.offset + pagination.limit);

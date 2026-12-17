@@ -116,6 +116,13 @@ describe('POST /v2/discover with the Exchange Adapter\'s key (sync)', () => {
     expect(ids(res)).toEqual([ADULT_A, ADULT_B]);
   });
 
+  it('refuses a sync of a network other than the exchange network, though it is served here', async () => {
+    const otherExchange = h.buildWith({ exchange: { ...exchange, networkId: 'other_dot' } });
+    const res = await sync(otherExchange, 'seeker');
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error).toBe('UNSERVED_DOMAIN');
+  });
+
   it('refuses a sync to another key, never answering with a search', async () => {
     const res = await sync(notAdapter, 'seeker');
     expect(res.statusCode).toBe(403);
