@@ -30,7 +30,7 @@ function maskKind(key: string, prop: Record<string, unknown>): MaskKind {
   return 'other';
 }
 
-const NAME_MASK = /^(|.\*\*\*)$/su;
+const NAME_MASK = /^(?:.\*\*\*)?$/su;
 
 /**
  * Masks that may leave this exchange (R1.6), each with the exact shape
@@ -53,7 +53,7 @@ const SHAREABLE_MASKS: Partial<Record<MaskKind, (value: unknown) => boolean>> = 
 function isLocationField(prop: Record<string, unknown>): boolean {
   return prop.location === 'primary' || prop.location === 'secondary';
 }
-const LOCATION_MASK = /^(|.\*\*\*|\*\*\*)$/su;
+const LOCATION_MASK = /^(?:.\*\*\*|\*\*\*)?$/su;
 
 /**
  * The part of `item_state` that may leave this exchange: keys the schema
