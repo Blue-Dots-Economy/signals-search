@@ -1,6 +1,7 @@
 import { Redis } from 'ioredis';
 import { loadConfig } from '../config.js';
 import { createApiSqlClient } from '../db/client.js';
+import { assertSchemaReady, assertExchangeSchemaReady } from '../db/migrate.js';
 import { buildServer } from './server.js';
 import { OpenAiCompatibleEmbedder } from '../embedding/provider.js';
 import { SignalsGeocoder } from '../geo/geocoder.js';
@@ -9,6 +10,12 @@ import { loadNetworkRegistry } from '../config/network_registry.js';
 
 async function main() {
   const cfg = loadConfig();
+  // With exchange on, copies need item_search and the expires_at column: fail
+  // at start rather than on the first discover or publish.
+  if (cfg.exchange) {
+    await assertSchemaReady(cfg.databaseUrl);
+    await assertExchangeSchemaReady(cfg.databaseUrl);
+  }
   const sql = createApiSqlClient(cfg.databaseUrl);
   const redis = new Redis(cfg.redisUrl);
   const embedder = new OpenAiCompatibleEmbedder(cfg.embedding);

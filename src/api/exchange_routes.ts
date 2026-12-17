@@ -7,6 +7,7 @@ import { ErrorSchema } from './schemas.js';
 import { authenticateApiKey } from './auth.js';
 import { publishRecords } from '../exchange/publish.js';
 import { dropCopyPartition, InvalidExchangeIdError } from '../exchange/partition.js';
+import { clearResultCache } from './result_cache.js';
 
 const ScopeSchema = z.object({
   item_network: z.string().min(1),
@@ -68,16 +69,6 @@ function refusedExchangeId(deps: ApiDeps, exchange: ExchangeConfig, exchangeId: 
   return undefined;
 }
 
-/** Drops cached discover pages, so purged copies are not served from the cache. */
-async function clearResultCache(deps: ApiDeps): Promise<void> {
-  let cursor = '0';
-  do {
-    const [next, keys] = await deps.redis.scan(cursor, 'MATCH', 'search:*', 'COUNT', 500);
-    if (keys.length > 0) await deps.redis.del(...keys);
-    cursor = next;
-  } while (cursor !== '0');
-}
-
 export function registerExchangeRoutes(app: FastifyInstance, deps: ApiDeps, exchange: ExchangeConfig): void {
   app.withTypeProvider<ZodTypeProvider>().post('/v1/publish', {
     schema: {
@@ -103,6 +94,10 @@ export function registerExchangeRoutes(app: FastifyInstance, deps: ApiDeps, exch
     const refused = refusedExchangeId(deps, exchange, body.sourceExchangeId);
     if (refused) return reply.code(400).send({ error: 'INVALID_EXCHANGE_ID', message: refused });
     const { item_network, item_domain, item_type } = body.scope;
+    // Copies are stored only under the exchange network's item schemas.
+    if (item_network !== exchange.networkId) {
+      return reply.code(404).send({ error: 'UNSERVED_DOMAIN', message: `${item_network} is not this exchange's network` });
+    }
     if (!deps.registry.itemSchema(item_network, item_domain, item_type)) {
       return reply.code(404).send({ error: 'UNSERVED_DOMAIN', message: `${item_network}/${item_domain}/${item_type} is not served here` });
     }
@@ -111,6 +106,8 @@ export function registerExchangeRoutes(app: FastifyInstance, deps: ApiDeps, exch
         { sql: deps.sql, redis: deps.redis, registry: deps.registry, stream: exchange.ingestStream },
         body,
       );
+      // Deleted copies must not be served from cached discover pages.
+      if (result.deleted > 0) await clearResultCache(deps.redis);
       return reply.code(200).send(result);
     } catch (err) {
       if (err instanceof InvalidExchangeIdError) {
@@ -134,7 +131,7 @@ export function registerExchangeRoutes(app: FastifyInstance, deps: ApiDeps, exch
     const refused = refusedExchangeId(deps, exchange, request.params.exchangeId);
     if (refused) return reply.code(400).send({ error: 'INVALID_EXCHANGE_ID', message: refused });
     const deleted = await dropCopyPartition(deps.sql, request.params.exchangeId);
-    await clearResultCache(deps);
+    await clearResultCache(deps.redis);
     return reply.code(200).send({ deleted });
   });
 }

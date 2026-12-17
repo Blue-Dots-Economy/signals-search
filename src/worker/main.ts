@@ -12,6 +12,7 @@ import { deleteExpiredCopies } from '../exchange/expiry.js';
 import { loadNetworkRegistry } from '../config/network_registry.js';
 import { makeGuarded } from './guarded.js';
 import { WorkerHeartbeat, startWorkerHealthServer } from './health.js';
+import { clearResultCache } from '../api/result_cache.js';
 
 async function main() {
   const cfg = loadConfig();
@@ -60,7 +61,10 @@ async function main() {
   const expire = async () => {
     try {
       const deleted = await deleteExpiredCopies(sql, registry.networkIds());
-      if (deleted > 0) console.log('expired copies deleted', deleted);
+      if (deleted > 0) {
+        console.log('expired copies deleted', deleted);
+        await clearResultCache(redis);
+      }
     } catch (err) {
       console.error('expiry failed', err);
     }

@@ -110,6 +110,24 @@ describe('POST /v1/publish', () => {
     expect(unserved.json().error).toBe('UNSERVED_DOMAIN');
   });
 
+  it('refuses copies for a network other than the exchange network, though it is served here', async () => {
+    const otherExchange = buildServer({ deps: {
+      sql, redis, registry, exchange: { ...exchange, networkId: 'other_dot' },
+      embedder: { embed: async () => [] }, rerank: { model: 'r', defaultOn: false, topN: 50 },
+      cacheTtlSeconds: 0, embeddingDim: N, defaultDistanceMeters: 30000,
+    } });
+    try {
+      const res = await otherExchange.inject({
+        method: 'POST', url: '/v1/publish', headers: { 'x-api-key': ADAPTER_KEY }, payload: page([record(randomUUID())]),
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json().error).toBe('UNSERVED_DOMAIN');
+      expect(await sql`SELECT 1 FROM items WHERE item_network = ${SOURCE}`).toHaveLength(0);
+    } finally {
+      await otherExchange.close();
+    }
+  });
+
   it('rejects a page above EXCHANGE_PUBLISH_MAX_RECORDS', async () => {
     const res = await publish(page([1, 2, 3, 4].map(() => record(randomUUID()))));
     expect(res.statusCode).toBe(400);
@@ -281,6 +299,19 @@ describe('POST /v1/publish', () => {
     expect(left.map((r) => r.item_id)).toEqual([kept]);
     expect(await sql`SELECT 1 FROM item_search WHERE item_id = ${dropped}`).toHaveLength(0);
     expect(await sql`SELECT 1 FROM items WHERE item_id = ${LOCAL_ID}`).toHaveLength(1);
+  });
+
+  it('clears cached discover pages when a complete run deletes copies', async () => {
+    await publish(page([record(randomUUID())], { complete: true }));
+    await sql`UPDATE items SET expires_at = now() + interval '10 minutes' WHERE item_network = ${SOURCE}`;
+    await redis.set('search:cached-page', '{}');
+
+    const run = randomUUID();
+    await publish(page([record(randomUUID())], { syncRunId: run }));
+    const last = await publish(page([], { syncRunId: run, complete: true }));
+
+    expect(last.json().deleted).toBe(1);
+    expect(await redis.exists('search:cached-page')).toBe(0);
   });
 
   it('keeps other exchanges\' rows on a complete run', async () => {
