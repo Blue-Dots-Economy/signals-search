@@ -46,7 +46,9 @@ export async function runSweep(args: {
   return count;
 }
 
-/** Deletes item_search rows whose items row is gone (there is no FK), returning the count. */
+/** Deletes item_search rows whose items row is gone (there is no FK), returning
+ *  the count. Copies are items rows too, so their index rows are kept while the
+ *  copy exists. */
 export async function sweepOrphans(sql: Sql): Promise<number> {
   const res = await sql`
     DELETE FROM item_search s
