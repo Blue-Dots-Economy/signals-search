@@ -51,7 +51,7 @@ export async function createPartitionedItems(sql: ReturnType<typeof sqlClient>) 
     item_instance_url text NOT NULL, item_schema_url text NOT NULL,
     item_state jsonb NOT NULL DEFAULT '{}'::jsonb, item_private_state text NOT NULL DEFAULT '',
     item_locations jsonb NOT NULL DEFAULT '[]'::jsonb, created_by text NOT NULL,
-    lifecycle_status text NOT NULL DEFAULT 'draft',
+    lifecycle_status text NOT NULL DEFAULT 'draft', verification_status text NOT NULL DEFAULT 'pending',
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT items_pk PRIMARY KEY (item_network, item_domain, item_type, item_id),
     CONSTRAINT items_created_by_fk FOREIGN KEY (created_by) REFERENCES "user" (id) ON DELETE RESTRICT

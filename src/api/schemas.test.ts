@@ -352,7 +352,7 @@ describe('SearchResponseSchema — action', () => {
   const item = {
     item_network: 'purple_dot', item_domain: 'provider', item_type: 'profile_1.0', item_id: 'j4',
     item_state: {}, item_locations: [], item_instance_url: null, item_schema_url: null,
-    created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z', created_by: null, lifecycle_status: 'live',
+    created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z', created_by: null, lifecycle_status: 'live', verification_status: 'pending',
   };
   const action = { type: 'apply', status: 'rejected', created_at: '2026-11-10T09:12:00.000Z', updated_at: '2026-11-12T15:40:00.000Z' };
 

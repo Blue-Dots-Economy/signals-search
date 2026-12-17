@@ -27,7 +27,7 @@ describe('result cache', () => {
     const key = cacheKey({ q: 'x' });
     await setCached(redis, key, { items: [1] }, 60);
     expect(await getCached<{ items: number[] }>(redis, key)).toEqual({ items: [1] });
-    expect(await redis.ttl(`search:${key}`)).toBeGreaterThan(0);
+    expect(await redis.ttl(`search:v2:${key}`)).toBeGreaterThan(0);
   });
   it('returns null on miss', async () => {
     expect(await getCached(redis, cacheKey({ q: 'absent' }))).toBeNull();
