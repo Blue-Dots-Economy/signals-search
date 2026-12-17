@@ -37,7 +37,7 @@ export async function createItemActionsTable(sql: ReturnType<typeof sqlClient>) 
 /**
  * Signals-DPG's `items` as deployed: partitioned by item_network, then by
  * item_domain, created_by NOT NULL with its foreign key to "user". Run
- * runMigrations afterwards: its mirror of Signals-DPG 0021_items_copies adds
+ * runMigrations afterwards: its mirror of Signals-DPG 0023_items_copies adds
  * items.expires_at and the 'system' user that owns every copy.
  */
 export async function createPartitionedItems(sql: ReturnType<typeof sqlClient>) {

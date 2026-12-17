@@ -20,7 +20,7 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
 }
 
 /** Fails boot when exchange is enabled but the database predates copies in
- *  items (Signals-DPG migration 0021_items_copies: items.expires_at and the
+ *  items (Signals-DPG migration 0023_items_copies: items.expires_at and the
  *  'system' user that owns every copy). */
 export async function assertExchangeSchemaReady(databaseUrl: string): Promise<void> {
   const sql = postgres(databaseUrl, { max: 1 });
@@ -39,7 +39,7 @@ export async function assertExchangeSchemaReady(databaseUrl: string): Promise<vo
     if (!hasColumn || !hasSystemUser) {
       throw new Error(
         'items.expires_at or the \'system\' user not found, and EXCHANGE_ENABLED is true. Apply ' +
-        'Signals-DPG migration 0021_items_copies, or set RUN_MIGRATIONS=true for local/dev.',
+        'Signals-DPG migration 0023_items_copies, or set RUN_MIGRATIONS=true for local/dev.',
       );
     }
   } finally {

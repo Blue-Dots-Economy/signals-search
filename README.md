@@ -264,7 +264,7 @@ Copies follow the local indexing path: their own queue (so a large sync does not
 | `EXCHANGE_PUBLISH_MAX_RECORDS` | `100` | Records per publish call |
 | `EXCHANGE_EXPIRY_INTERVAL_MS` | `300000` | How often expired copies are deleted |
 
-`items.expires_at` and the `system` user are defined in Signals-DPG (migration `0021_items_copies`). signals-search creates and drops copy partitions, so its database user must own `items` (in the charts it is `dpg`, the same user as Signals-DPG).
+`items.expires_at` and the `system` user are defined in Signals-DPG (migration `0023_items_copies`). signals-search creates and drops copy partitions, so its database user must own `items` (in the charts it is `dpg`, the same user as Signals-DPG).
 
 ## Operations
 

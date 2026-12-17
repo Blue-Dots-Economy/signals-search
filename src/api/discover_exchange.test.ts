@@ -67,7 +67,7 @@ beforeAll(async () => {
   ownFirst = h.buildWith({ exchange, resultOrder: 'own_first' });
   plain = h.buildWith({});
   await createItemActionsTable(h.sql);
-  // Signals-DPG 0021_items_copies (startSearchApp's items predates it).
+  // Signals-DPG 0023_items_copies (startSearchApp's items predates it).
   await h.sql`ALTER TABLE items ADD COLUMN expires_at timestamptz`;
   await local(L1, 'provider', oneHot(0), '2026-01-01T00:00:00Z', BLR);
   await local(L2, 'provider', oneHot(1), '2026-03-01T00:00:00Z', BLR);
