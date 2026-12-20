@@ -196,7 +196,7 @@ describe('POST /v1/search — action filters, include_action and date ranges', (
   it('400 for an action type the network does not define', async () => {
     const res = await post({ item: { id: S1 }, filters: [{ objType: 'action', op: 'eq', target: 'type', value: 'connect' }] });
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toEqual({
+    expect(res.json()).toMatchObject({
       error: 'VALIDATION_ERROR',
       message: "unknown action type 'connect' for network purple_dot; use apply, refer",
     });

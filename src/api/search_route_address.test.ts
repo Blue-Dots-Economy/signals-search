@@ -91,14 +91,14 @@ describe('POST /v1/search with spatial address', () => {
     const app = build({ geocoder: fakeGeocoder({ kind: 'not_found' }) });
     const res = await post(app, addr());
     expect(res.statusCode).toBe(422);
-    expect(res.json()).toEqual({ error: 'LOCATION_NOT_RESOLVED', message: "Could not resolve location 'Koramangala' to a place" });
+    expect(res.json()).toMatchObject({ error: 'LOCATION_NOT_RESOLVED', message: "Could not resolve location 'Koramangala' to a place" });
   });
 
   it('503 GEOCODER_UNAVAILABLE when the geocoder is unavailable', async () => {
     const app = build({ geocoder: fakeGeocoder({ kind: 'unavailable', reason: 'timeout' }) });
     const res = await post(app, addr());
     expect(res.statusCode).toBe(503);
-    expect(res.json()).toEqual({ error: 'GEOCODER_UNAVAILABLE', message: 'Geocoding is temporarily unavailable; retry later' });
+    expect(res.json()).toMatchObject({ error: 'GEOCODER_UNAVAILABLE', message: 'Geocoding is temporarily unavailable; retry later' });
   });
 
   it('503 for an address request when no geocoder is configured; textSearch still works', async () => {

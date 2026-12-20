@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { ApiDeps } from './server.js';
-import { SearchRequestSchema, FlatSearchRequestSchema, SearchResponseSchema, ErrorSchema, type SearchRequest, type SearchResponse, type SortMode } from './schemas.js';
+import { SearchRequestSchema, FlatSearchRequestSchema, SearchResponseSchema, PROBLEM_RESPONSE, type SearchRequest, type SearchResponse, type SortMode } from './schemas.js';
+import { sendProblem, toPointer } from './problem.js';
 import { authenticateApiKey } from './auth.js';
 import { searchItems, type ActionFilter, type ActionMatch, type FilterClause } from '../db/search_query.js';
 import type { MetricBucket, NetworkRegistry } from '../config/network_registry.js';
@@ -90,7 +91,7 @@ export function resolveOrderingCenter(input: {
 }
 
 function geocoderUnavailable(reply: FastifyReply): FastifyReply {
-  return reply.code(503).send({ error: 'GEOCODER_UNAVAILABLE', message: 'Geocoding is temporarily unavailable; retry later' });
+  return sendProblem(reply, 503, 'GEOCODER_UNAVAILABLE', 'Geocoding is temporarily unavailable; retry later');
 }
 
 // Single execution path for /v1/search and /v1/search/flat; the routes differ
@@ -100,7 +101,7 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
   const { networkId, domain, itemType } = context;
 
   if (!deps.registry.hasDomain(networkId, domain)) {
-    return reply.code(404).send({ error: 'UNSERVED_DOMAIN', message: `${networkId}/${domain} not served` });
+    return sendProblem(reply, 404, 'UNSERVED_DOMAIN', `${networkId}/${domain} not served`);
   }
 
   // The anchor and the interaction matrix are checked before the cache lookup,
@@ -123,10 +124,10 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
       WHERE item_network = ${networkId} AND item_id = ${message.intent.item.id}
       LIMIT 1`;
     if (rows.length === 0 || !rows[0].embedding) {
-      return reply.code(404).send({ error: 'ANCHOR_NOT_FOUND', message: 'anchor item not indexed' });
+      return sendProblem(reply, 404, 'ANCHOR_NOT_FOUND', 'anchor item not indexed');
     }
     if (!deps.registry.isInteractionAllowed(networkId, rows[0].item_domain, domain)) {
-      return reply.code(403).send({ error: 'INTERACTION_NOT_ALLOWED', message: `${rows[0].item_domain} → ${domain} not permitted` });
+      return sendProblem(reply, 403, 'INTERACTION_NOT_ALLOWED', `${rows[0].item_domain} → ${domain} not permitted`);
     }
     queryVector = JSON.parse(rows[0].embedding) as number[];
     anchorLat = rows[0].lat;
@@ -148,10 +149,7 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
     .flatMap((f) => (Array.isArray(f.value) ? f.value : [f.value]) as string[])
     .find((t) => !knownTypes.includes(t));
   if (unknownType !== undefined) {
-    return reply.code(400).send({
-      error: 'VALIDATION_ERROR',
-      message: `unknown action type '${unknownType}' for network ${networkId}; use ${knownTypes.join(', ')}`,
-    });
+    return sendProblem(reply, 400, 'VALIDATION_ERROR', `unknown action type '${unknownType}' for network ${networkId}; use ${knownTypes.join(', ')}`);
   }
   const includeAction = message.intent.include_action === true;
   const anchorId = message.intent.item?.id;
@@ -180,10 +178,7 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
     if (!deps.geocoder) return geocoderUnavailable(reply);
     const found = await deps.geocoder.resolve(radiusClause.address);
     if (found.kind === 'not_found') {
-      return reply.code(422).send({
-        error: 'LOCATION_NOT_RESOLVED',
-        message: `Could not resolve location '${radiusClause.address}' to a place`,
-      });
+      return sendProblem(reply, 422, 'LOCATION_NOT_RESOLVED', `Could not resolve location '${radiusClause.address}' to a place`);
     }
     if (found.kind === 'unavailable') {
       // The address is user input and can be PII; log the reason only.
@@ -207,10 +202,7 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
     } else if (anchorLat != null && anchorLng != null) {
       spatialParam = { lat: anchorLat, lng: anchorLng, distanceMeters };
     } else {
-      return reply.code(422).send({
-        error: 'ANCHOR_HAS_NO_LOCATION',
-        message: 'the anchor item has no stored location. Provide geometry with distanceMeters to search a specific area, or remove the spatial clause to search without a location filter.',
-      });
+      return sendProblem(reply, 422, 'ANCHOR_HAS_NO_LOCATION', 'the anchor item has no stored location. Provide geometry with distanceMeters to search a specific area, or remove the spatial clause to search without a location filter.');
     }
   }
 
@@ -313,18 +305,18 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
 
 const SEARCH_RESPONSES = {
   200: SearchResponseSchema,
-  400: ErrorSchema,
-  401: ErrorSchema,
-  403: ErrorSchema,
-  404: ErrorSchema,
-  422: ErrorSchema,
-  503: ErrorSchema,
+  400: PROBLEM_RESPONSE,
+  401: PROBLEM_RESPONSE,
+  403: PROBLEM_RESPONSE,
+  404: PROBLEM_RESPONSE,
+  422: PROBLEM_RESPONSE,
+  503: PROBLEM_RESPONSE,
 } as const;
 
 async function requireApiKey(deps: ApiDeps, apiKey: string | undefined, reply: FastifyReply): Promise<boolean> {
   const caller = await authenticateApiKey(deps.sql, apiKey);
   if (!caller) {
-    await reply.code(401).send({ error: 'UNAUTHORIZED', message: 'valid x-api-key required' });
+    await sendProblem(reply, 401, 'UNAUTHORIZED', 'valid x-api-key required');
     return false;
   }
   return true;
@@ -381,7 +373,7 @@ export function registerSearchRoute(app: FastifyInstance, deps: ApiDeps): void {
     try {
       nested = unflatten(request.body as Record<string, unknown>);
     } catch {
-      return reply.code(400).send({ error: 'VALIDATION_ERROR', message: 'malformed flat body: keys could not be un-flattened' });
+      return sendProblem(reply, 400, 'VALIDATION_ERROR', 'malformed flat body: keys could not be un-flattened');
     }
     const parsed = SearchRequestSchema.safeParse(nested);
     if (!parsed.success) {
@@ -390,7 +382,8 @@ export function registerSearchRoute(app: FastifyInstance, deps: ApiDeps): void {
       const message = parsed.error.issues
         .map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`)
         .join('; ');
-      return reply.code(400).send({ error: 'VALIDATION_ERROR', message });
+      const errors = parsed.error.issues.map((i) => ({ pointer: toPointer(i.path), code: i.code, detail: i.message }));
+      return sendProblem(reply, 400, 'VALIDATION_ERROR', message, errors);
     }
     return runSearch(reply, deps, parsed.data);
   });
