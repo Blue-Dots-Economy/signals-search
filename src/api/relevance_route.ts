@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { ApiDeps } from './server.js';
-import { RelevanceRequestSchema, RelevanceResponseSchema, ErrorSchema } from './schemas.js';
+import { RelevanceRequestSchema, RelevanceResponseSchema, PROBLEM_RESPONSE } from './schemas.js';
+import { sendProblem } from './problem.js';
 import { authenticateApiKey } from './auth.js';
 import { computeRelevance } from '../db/relevance_query.js';
 
@@ -26,17 +27,17 @@ export function registerRelevanceRoute(app: FastifyInstance, deps: ApiDeps): voi
       body: RelevanceRequestSchema,
       response: {
         200: RelevanceResponseSchema,
-        400: ErrorSchema,
-        401: ErrorSchema,
-        403: ErrorSchema,
-        404: ErrorSchema,
-        409: ErrorSchema,
+        400: PROBLEM_RESPONSE,
+        401: PROBLEM_RESPONSE,
+        403: PROBLEM_RESPONSE,
+        404: PROBLEM_RESPONSE,
+        409: PROBLEM_RESPONSE,
       },
     },
   }, async (request, reply) => {
     const caller = await authenticateApiKey(deps.sql, request.headers['x-api-key'] as string | undefined);
     if (!caller) {
-      return reply.code(401).send({ error: 'UNAUTHORIZED', message: 'valid x-api-key required' });
+      return sendProblem(reply, 401, 'UNAUTHORIZED', 'valid x-api-key required');
     }
 
     const { source, target } = request.body;
@@ -48,10 +49,7 @@ export function registerRelevanceRoute(app: FastifyInstance, deps: ApiDeps): voi
       source.network, source.domain, target.network, target.domain,
     );
     if (!allowed) {
-      return reply.code(403).send({
-        error: 'INTERACTION_NOT_ALLOWED',
-        message: `${source.network}/${source.domain} → ${target.network}/${target.domain} not permitted`,
-      });
+      return sendProblem(reply, 403, 'INTERACTION_NOT_ALLOWED', `${source.network}/${source.domain} → ${target.network}/${target.domain} not permitted`);
     }
 
     const outcome = await computeRelevance(
@@ -60,16 +58,10 @@ export function registerRelevanceRoute(app: FastifyInstance, deps: ApiDeps): voi
       { item_network: target.network, item_domain: target.domain, item_type: target.type, item_id: target.id },
     );
     if (outcome.status === 'not_found') {
-      return reply.code(404).send({
-        error: 'RELEVANCE_ITEMS_NOT_INDEXED',
-        message: 'both items must be live and indexed with an embedding to compute relevance',
-      });
+      return sendProblem(reply, 404, 'RELEVANCE_ITEMS_NOT_INDEXED', 'both items must be live and indexed with an embedding to compute relevance');
     }
     if (outcome.status === 'not_comparable') {
-      return reply.code(409).send({
-        error: 'RELEVANCE_NOT_COMPARABLE',
-        message: 'items were embedded with different model versions and cannot be compared',
-      });
+      return sendProblem(reply, 409, 'RELEVANCE_NOT_COMPARABLE', 'items were embedded with different model versions and cannot be compared');
     }
     return reply.code(200).send({ score: similarityToPercentage(outcome.similarity) });
   });

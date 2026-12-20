@@ -334,3 +334,31 @@ export const ErrorSchema = z.object({
   error: z.string(),
   message: z.string(),
 });
+
+/** Docs page each problem `type` URL points at; the error code is appended. */
+export const PROBLEM_TYPE_BASE = 'https://docs.bluedotseconomy.org/errors/';
+
+/** Media type of every error body (RFC 9457). */
+export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
+
+/**
+ * RFC 9457 problem details. `error` (the upper-case code) and `message` stay
+ * beside the standard fields for existing callers. Open to further fields,
+ * so adding one is not a breaking change for clients.
+ */
+export const ProblemSchema = ErrorSchema.extend({
+  type: z.string(),
+  title: z.string(),
+  status: z.number().int(),
+  detail: z.string(),
+  code: z.string(),
+  request_id: z.string(),
+  errors: z
+    .array(z.object({ pointer: z.string(), code: z.string(), detail: z.string() }))
+    .optional(),
+}).loose();
+export type Problem = z.infer<typeof ProblemSchema>;
+export type ProblemFieldError = NonNullable<Problem['errors']>[number];
+
+/** Response-schema entry documenting a problem+json error body. */
+export const PROBLEM_RESPONSE = { content: { [PROBLEM_CONTENT_TYPE]: { schema: ProblemSchema } } } as const;

@@ -1,0 +1,139 @@
+# Intended break: the error responses gained the RFC 9457 problem fields (docs/standards/api-standard.md,
+# Errors). The old spec declared the error object closed (additionalProperties: false), so oasdiff counts
+# every added field as breaking. error and message are unchanged, and the standard allows adding response fields on /v1.
+POST /v1/relevance added the optional property `errors` to the response with the `400` status
+POST /v1/relevance added the optional property `errors` to the response with the `401` status
+POST /v1/relevance added the optional property `errors` to the response with the `403` status
+POST /v1/relevance added the optional property `errors` to the response with the `404` status
+POST /v1/relevance added the optional property `errors` to the response with the `409` status
+POST /v1/relevance added the required property `code` to the response with the `400` status
+POST /v1/relevance added the required property `code` to the response with the `401` status
+POST /v1/relevance added the required property `code` to the response with the `403` status
+POST /v1/relevance added the required property `code` to the response with the `404` status
+POST /v1/relevance added the required property `code` to the response with the `409` status
+POST /v1/relevance added the required property `detail` to the response with the `400` status
+POST /v1/relevance added the required property `detail` to the response with the `401` status
+POST /v1/relevance added the required property `detail` to the response with the `403` status
+POST /v1/relevance added the required property `detail` to the response with the `404` status
+POST /v1/relevance added the required property `detail` to the response with the `409` status
+POST /v1/relevance added the required property `request_id` to the response with the `400` status
+POST /v1/relevance added the required property `request_id` to the response with the `401` status
+POST /v1/relevance added the required property `request_id` to the response with the `403` status
+POST /v1/relevance added the required property `request_id` to the response with the `404` status
+POST /v1/relevance added the required property `request_id` to the response with the `409` status
+POST /v1/relevance added the required property `status` to the response with the `400` status
+POST /v1/relevance added the required property `status` to the response with the `401` status
+POST /v1/relevance added the required property `status` to the response with the `403` status
+POST /v1/relevance added the required property `status` to the response with the `404` status
+POST /v1/relevance added the required property `status` to the response with the `409` status
+POST /v1/relevance added the required property `title` to the response with the `400` status
+POST /v1/relevance added the required property `title` to the response with the `401` status
+POST /v1/relevance added the required property `title` to the response with the `403` status
+POST /v1/relevance added the required property `title` to the response with the `404` status
+POST /v1/relevance added the required property `title` to the response with the `409` status
+POST /v1/relevance added the required property `type` to the response with the `400` status
+POST /v1/relevance added the required property `type` to the response with the `401` status
+POST /v1/relevance added the required property `type` to the response with the `403` status
+POST /v1/relevance added the required property `type` to the response with the `404` status
+POST /v1/relevance added the required property `type` to the response with the `409` status
+POST /v1/relevance widened 'additionalProperties' of the response body from `false` to `schema` for the status `400`
+POST /v1/relevance widened 'additionalProperties' of the response body from `false` to `schema` for the status `401`
+POST /v1/relevance widened 'additionalProperties' of the response body from `false` to `schema` for the status `403`
+POST /v1/relevance widened 'additionalProperties' of the response body from `false` to `schema` for the status `404`
+POST /v1/relevance widened 'additionalProperties' of the response body from `false` to `schema` for the status `409`
+POST /v1/search added the optional property `errors` to the response with the `400` status
+POST /v1/search added the optional property `errors` to the response with the `401` status
+POST /v1/search added the optional property `errors` to the response with the `403` status
+POST /v1/search added the optional property `errors` to the response with the `404` status
+POST /v1/search added the optional property `errors` to the response with the `422` status
+POST /v1/search added the optional property `errors` to the response with the `503` status
+POST /v1/search added the required property `code` to the response with the `400` status
+POST /v1/search added the required property `code` to the response with the `401` status
+POST /v1/search added the required property `code` to the response with the `403` status
+POST /v1/search added the required property `code` to the response with the `404` status
+POST /v1/search added the required property `code` to the response with the `422` status
+POST /v1/search added the required property `code` to the response with the `503` status
+POST /v1/search added the required property `detail` to the response with the `400` status
+POST /v1/search added the required property `detail` to the response with the `401` status
+POST /v1/search added the required property `detail` to the response with the `403` status
+POST /v1/search added the required property `detail` to the response with the `404` status
+POST /v1/search added the required property `detail` to the response with the `422` status
+POST /v1/search added the required property `detail` to the response with the `503` status
+POST /v1/search added the required property `request_id` to the response with the `400` status
+POST /v1/search added the required property `request_id` to the response with the `401` status
+POST /v1/search added the required property `request_id` to the response with the `403` status
+POST /v1/search added the required property `request_id` to the response with the `404` status
+POST /v1/search added the required property `request_id` to the response with the `422` status
+POST /v1/search added the required property `request_id` to the response with the `503` status
+POST /v1/search added the required property `status` to the response with the `400` status
+POST /v1/search added the required property `status` to the response with the `401` status
+POST /v1/search added the required property `status` to the response with the `403` status
+POST /v1/search added the required property `status` to the response with the `404` status
+POST /v1/search added the required property `status` to the response with the `422` status
+POST /v1/search added the required property `status` to the response with the `503` status
+POST /v1/search added the required property `title` to the response with the `400` status
+POST /v1/search added the required property `title` to the response with the `401` status
+POST /v1/search added the required property `title` to the response with the `403` status
+POST /v1/search added the required property `title` to the response with the `404` status
+POST /v1/search added the required property `title` to the response with the `422` status
+POST /v1/search added the required property `title` to the response with the `503` status
+POST /v1/search added the required property `type` to the response with the `400` status
+POST /v1/search added the required property `type` to the response with the `401` status
+POST /v1/search added the required property `type` to the response with the `403` status
+POST /v1/search added the required property `type` to the response with the `404` status
+POST /v1/search added the required property `type` to the response with the `422` status
+POST /v1/search added the required property `type` to the response with the `503` status
+POST /v1/search widened 'additionalProperties' of the response body from `false` to `schema` for the status `400`
+POST /v1/search widened 'additionalProperties' of the response body from `false` to `schema` for the status `401`
+POST /v1/search widened 'additionalProperties' of the response body from `false` to `schema` for the status `403`
+POST /v1/search widened 'additionalProperties' of the response body from `false` to `schema` for the status `404`
+POST /v1/search widened 'additionalProperties' of the response body from `false` to `schema` for the status `422`
+POST /v1/search widened 'additionalProperties' of the response body from `false` to `schema` for the status `503`
+POST /v1/search/flat added the optional property `errors` to the response with the `400` status
+POST /v1/search/flat added the optional property `errors` to the response with the `401` status
+POST /v1/search/flat added the optional property `errors` to the response with the `403` status
+POST /v1/search/flat added the optional property `errors` to the response with the `404` status
+POST /v1/search/flat added the optional property `errors` to the response with the `422` status
+POST /v1/search/flat added the optional property `errors` to the response with the `503` status
+POST /v1/search/flat added the required property `code` to the response with the `400` status
+POST /v1/search/flat added the required property `code` to the response with the `401` status
+POST /v1/search/flat added the required property `code` to the response with the `403` status
+POST /v1/search/flat added the required property `code` to the response with the `404` status
+POST /v1/search/flat added the required property `code` to the response with the `422` status
+POST /v1/search/flat added the required property `code` to the response with the `503` status
+POST /v1/search/flat added the required property `detail` to the response with the `400` status
+POST /v1/search/flat added the required property `detail` to the response with the `401` status
+POST /v1/search/flat added the required property `detail` to the response with the `403` status
+POST /v1/search/flat added the required property `detail` to the response with the `404` status
+POST /v1/search/flat added the required property `detail` to the response with the `422` status
+POST /v1/search/flat added the required property `detail` to the response with the `503` status
+POST /v1/search/flat added the required property `request_id` to the response with the `400` status
+POST /v1/search/flat added the required property `request_id` to the response with the `401` status
+POST /v1/search/flat added the required property `request_id` to the response with the `403` status
+POST /v1/search/flat added the required property `request_id` to the response with the `404` status
+POST /v1/search/flat added the required property `request_id` to the response with the `422` status
+POST /v1/search/flat added the required property `request_id` to the response with the `503` status
+POST /v1/search/flat added the required property `status` to the response with the `400` status
+POST /v1/search/flat added the required property `status` to the response with the `401` status
+POST /v1/search/flat added the required property `status` to the response with the `403` status
+POST /v1/search/flat added the required property `status` to the response with the `404` status
+POST /v1/search/flat added the required property `status` to the response with the `422` status
+POST /v1/search/flat added the required property `status` to the response with the `503` status
+POST /v1/search/flat added the required property `title` to the response with the `400` status
+POST /v1/search/flat added the required property `title` to the response with the `401` status
+POST /v1/search/flat added the required property `title` to the response with the `403` status
+POST /v1/search/flat added the required property `title` to the response with the `404` status
+POST /v1/search/flat added the required property `title` to the response with the `422` status
+POST /v1/search/flat added the required property `title` to the response with the `503` status
+POST /v1/search/flat added the required property `type` to the response with the `400` status
+POST /v1/search/flat added the required property `type` to the response with the `401` status
+POST /v1/search/flat added the required property `type` to the response with the `403` status
+POST /v1/search/flat added the required property `type` to the response with the `404` status
+POST /v1/search/flat added the required property `type` to the response with the `422` status
+POST /v1/search/flat added the required property `type` to the response with the `503` status
+POST /v1/search/flat widened 'additionalProperties' of the response body from `false` to `schema` for the status `400`
+POST /v1/search/flat widened 'additionalProperties' of the response body from `false` to `schema` for the status `401`
+POST /v1/search/flat widened 'additionalProperties' of the response body from `false` to `schema` for the status `403`
+POST /v1/search/flat widened 'additionalProperties' of the response body from `false` to `schema` for the status `404`
+POST /v1/search/flat widened 'additionalProperties' of the response body from `false` to `schema` for the status `422`
+POST /v1/search/flat widened 'additionalProperties' of the response body from `false` to `schema` for the status `503`

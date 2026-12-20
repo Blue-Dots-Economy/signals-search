@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import {
   serializerCompiler,
   validatorCompiler,
@@ -19,6 +19,10 @@ import type { PlacePrecision } from './schemas.js';
 import type { NetworkRegistry } from '../config/network_registry.js';
 import { registerSearchRoute } from './search_route.js';
 import { registerRelevanceRoute } from './relevance_route.js';
+import { sendProblem } from './problem.js';
+
+/** W3C Trace Context `traceparent`; group 1 is the trace id. */
+const TRACEPARENT = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/;
 
 /** Runs a dependency check with a hard timeout so a hung connection cannot hang /ready. */
 async function probe(fn: () => Promise<unknown>, ms = 2000): Promise<'ok' | 'error'> {
@@ -80,15 +84,34 @@ export function buildServer(opts: {
 
   app.addHook('onRequest', async (req, reply) => {
     void reply.header('x-request-id', req.id);
+    // Only the trace id of a well-formed W3C traceparent is logged, so logs can
+    // be joined to the caller's trace.
+    const traceparent = req.headers.traceparent;
+    const traceId = typeof traceparent === 'string' ? TRACEPARENT.exec(traceparent)?.[1] : undefined;
+    if (traceId) req.log = req.log.child({ trace_id: traceId });
   });
 
-  // Maps Zod request-validation failures to the stable 400 VALIDATION_ERROR contract.
-  app.setErrorHandler((err, _req, reply) => {
+  // One handler shapes every error not sent by a route: request validation,
+  // framework errors (body too large, bad content type) and crashes.
+  app.setErrorHandler<FastifyError>((err, req, reply) => {
     if (hasZodFastifySchemaValidationErrors(err)) {
-      return reply.code(400).send({ error: 'VALIDATION_ERROR', message: err.message });
+      const errors = err.validation.map((v) => ({
+        pointer: v.instancePath,
+        code: v.keyword,
+        detail: v.message ?? 'is invalid',
+      }));
+      return sendProblem(reply, 400, 'VALIDATION_ERROR', err.message, errors);
     }
-    return reply.send(err);
+    const status = typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500;
+    if (status >= 500) {
+      req.log.error({ err }, 'request failed');
+      return sendProblem(reply, status, 'INTERNAL_ERROR', 'Internal Server Error');
+    }
+    return sendProblem(reply, status, err.code ?? 'BAD_REQUEST', err.message);
   });
+  app.setNotFoundHandler((req, reply) =>
+    sendProblem(reply, 404, 'NOT_FOUND', `Route ${req.method} ${req.url.split('?')[0]} not found`),
+  );
 
   // Swagger must register before the routes so its onRoute hook captures them.
   // The docs surface is env-gated; bluedots-docs is the always-available reference.
@@ -184,6 +207,48 @@ export function buildServer(opts: {
         return reply
           .code(503)
           .send({ status: 'not_ready', checks: { postgres: postgresStatus, redis: redisStatus } });
+      },
+    );
+    // Shared API standard probes. /health and /ready above stay for existing probes.
+    const HealthSchema = z.object({
+      status: z.enum(['ok', 'degraded', 'down']),
+      checks: z.record(z.string(), z.enum(['ok', 'down'])),
+    });
+    instance.withTypeProvider<ZodTypeProvider>().get(
+      '/health/live',
+      {
+        schema: {
+          tags: ['health'],
+          summary: 'Liveness probe: the process is up',
+          operationId: 'healthLive',
+          security: [],
+          response: { 200: HealthSchema },
+        },
+      },
+      async () => ({ status: 'ok' as const, checks: {} }),
+    );
+    instance.withTypeProvider<ZodTypeProvider>().get(
+      '/health/ready',
+      {
+        schema: {
+          tags: ['health'],
+          summary: 'Readiness probe: Postgres and Redis are reachable (503 when either is down)',
+          operationId: 'healthReady',
+          security: [],
+          response: { 200: HealthSchema, 503: HealthSchema },
+        },
+      },
+      async (_req, reply) => {
+        const [postgres, redis] = await Promise.all([
+          probe(() => opts.deps.sql`select 1`),
+          probe(() => opts.deps.redis.ping()),
+        ]);
+        const checks = {
+          postgres: postgres === 'ok' ? ('ok' as const) : ('down' as const),
+          redis: redis === 'ok' ? ('ok' as const) : ('down' as const),
+        };
+        const up = checks.postgres === 'ok' && checks.redis === 'ok';
+        return reply.code(up ? 200 : 503).send({ status: up ? 'ok' : 'down', checks });
       },
     );
     registerSearchRoute(instance, opts.deps);
