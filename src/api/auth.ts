@@ -16,7 +16,7 @@ export async function authenticateApiKey(sql: Sql, rawKey: string | undefined): 
   // (provision_service_users.sql, seed_service_users.ts). The owner is
   // `user_id`, falling back to `reference_id`, as in Signals-DPG.
   const rows = await sql<{ owner_id: string | null }[]>`
-    SELECT COALESCE(user_id, reference_id) AS owner_id FROM "apikey"
+    SELECT COALESCE(user_id::text, reference_id) AS owner_id FROM "apikey"
     WHERE key = ${hashed}
       AND enabled = true
       AND (expires_at IS NULL OR expires_at > now())
