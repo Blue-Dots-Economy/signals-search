@@ -24,4 +24,17 @@ describe('runMigrations', () => {
   it('is idempotent (safe to run twice)', async () => {
     await expect(runMigrations(pg.getConnectionUri())).resolves.not.toThrow();
   });
+
+  it('comments the table and every column', async () => {
+    const sql = sqlClient(pg.getConnectionUri());
+    const [{ tbl }] = await sql<{ tbl: string | null }[]>`
+      SELECT obj_description('public.item_search'::regclass, 'pg_class') AS tbl`;
+    expect(tbl).toBeTruthy();
+    const missing = await sql<{ attname: string }[]>`
+      SELECT a.attname FROM pg_attribute a
+      WHERE a.attrelid = 'public.item_search'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+        AND col_description(a.attrelid, a.attnum) IS NULL`;
+    expect(missing).toEqual([]);
+    await sql.end();
+  });
 });
