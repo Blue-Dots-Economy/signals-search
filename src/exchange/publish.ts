@@ -44,6 +44,11 @@ export function runStartKey(exchangeId: string, syncRunId: string): string {
   return `exchange:sync-run:${exchangeId}:${syncRunId}`;
 }
 
+/** Redis set of the item ids a sync run rejected as SCHEMA_INVALID. */
+export function schemaInvalidKey(exchangeId: string, syncRunId: string): string {
+  return `${runStartKey(exchangeId, syncRunId)}:schema-invalid`;
+}
+
 // A run's marker outlives the run; a day is longer than any full pull.
 const RUN_MARKER_TTL_SECONDS = 86_400;
 
@@ -80,6 +85,7 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
   await redis.set(runStartKey(exchangeId, input.syncRunId), now, 'EX', ttlSeconds + RUN_MARKER_TTL_SECONDS, 'NX');
 
   const valid: PublishRecord[] = [];
+  const schemaInvalid: string[] = [];
   for (const r of input.records) {
     if (!sameScope(r, scope)) {
       result.rejected.push({ item_id: r.item_id, reason: 'OUT_OF_SCOPE' });
@@ -91,6 +97,7 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       const checked = checkAgainstSchema(publicState(r.item_state, schema) ?? {}, schema);
       if (checked.invalid.length > 0) {
         result.rejected.push({ item_id: r.item_id, reason: 'SCHEMA_INVALID', fields: checked.invalid });
+        schemaInvalid.push(r.item_id);
         continue;
       }
       valid.push({
@@ -99,6 +106,12 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
         item_locations: publicLocations(r.item_locations ?? [], schema),
       });
     }
+  }
+
+  if (schemaInvalid.length > 0) {
+    const key = schemaInvalidKey(exchangeId, input.syncRunId);
+    await redis.sadd(key, ...schemaInvalid);
+    await redis.expire(key, ttlSeconds + RUN_MARKER_TTL_SECONDS);
   }
 
   // An item_id held under any other item_network (a local record, or a copy
@@ -163,11 +176,15 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       // Without the run's start no row can be told apart as not refreshed; the
       // rows lapse at expires_at instead.
       if (start !== null) {
+        // A copy whose record this run rejected as SCHEMA_INVALID (a schema
+        // changed on either side) is kept until its own expires_at, not deleted.
+        const keep = await redis.smembers(schemaInvalidKey(exchangeId, input.syncRunId));
         const gone = await tx<{ item_id: string }[]>`
           DELETE FROM items
           WHERE item_network = ${exchangeId}
             AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
             AND expires_at < to_timestamp(${start}::numeric) + make_interval(secs => ${ttlSeconds})
+            AND item_id <> ALL(${keep}::uuid[])
           RETURNING item_id::text AS item_id`;
         if (gone.length > 0) {
           await tx`
@@ -192,6 +209,8 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       'item_id', id, 'op', 'upsert', 'occurred_at', occurredAt,
     );
   }
-  if (input.complete) await redis.del(runStartKey(exchangeId, input.syncRunId));
+  if (input.complete) {
+    await redis.del(runStartKey(exchangeId, input.syncRunId), schemaInvalidKey(exchangeId, input.syncRunId));
+  }
   return result;
 }
