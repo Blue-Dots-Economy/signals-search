@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Sql, TransactionSql } from 'postgres';
 
 /** Owner of every copied record: a seeded "user" row that stands for "created by
- *  an internal system" (Signals-DPG migration 0021_items_copies). */
+ *  an internal system" (Signals-DPG migration 0023_items_copies). */
 export const SYSTEM_USER_ID = 'system';
 
 /** An exchange id this exchange cannot store copies under. */

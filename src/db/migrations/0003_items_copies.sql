@@ -1,5 +1,5 @@
 -- NOTE: authoritative copy lives in Signals-DPG
--- (apps/api/drizzle/0021_items_copies.sql); this is the dev/test mirror.
+-- (apps/api/drizzle/0023_items_copies.sql); this is the dev/test mirror.
 --
 -- Records copied from other Blue Dots exchanges are stored in items and indexed
 -- in item_search, like local records. A copy has item_network = the id of the

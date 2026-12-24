@@ -38,7 +38,7 @@ describe('assertSchemaReady', () => {
 describe('assertExchangeSchemaReady', () => {
   it('rejects with the migration name before items.expires_at and the system user exist', async () => {
     await runMigrations(url);
-    await expect(assertExchangeSchemaReady(url)).rejects.toThrow(/0021_items_copies/);
+    await expect(assertExchangeSchemaReady(url)).rejects.toThrow(/0023_items_copies/);
   });
 
   it('resolves once Signals-DPG tables exist and the migration has run', async () => {
