@@ -52,6 +52,23 @@ describe('OpenAPI / served docs', () => {
     await app.close();
   });
 
+  it('documents /v2/discover and /v2/discover/flat beside /v1/search, none deprecated', async () => {
+    const app = buildServer({ deps });
+    await app.ready();
+    const spec = app.swagger() as {
+      paths: Record<string, Record<string, { deprecated?: boolean; security?: unknown; responses?: Record<string, unknown> }>>;
+    };
+    for (const path of ['/v2/discover', '/v2/discover/flat', '/v1/search', '/v1/search/flat']) {
+      const op = spec.paths[path]?.post;
+      expect(op, path).toBeTruthy();
+      expect(op.security).toEqual([{ apiKeyAuth: [] }]);
+      expect(op.responses?.['200']).toBeTruthy();
+      expect(op.deprecated ?? false).toBe(false);
+    }
+    expect(spec.paths['/v1/discover']).toBeUndefined();
+    await app.close();
+  });
+
   it('documents POST /v1/relevance with apiKey security and request/response schemas', async () => {
     const app = buildServer({ deps });
     await app.ready();
