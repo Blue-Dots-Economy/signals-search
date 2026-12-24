@@ -685,11 +685,11 @@
                                 ]
                               },
                               "verified_fields": {
+                                "description": "Names of the profile details whose verification still stands, sorted.",
                                 "type": "array",
                                 "items": {
                                   "type": "string"
-                                },
-                                "description": "Names of the profile details whose verification still stands, sorted."
+                                }
                               },
                               "score": {
                                 "type": "number"
@@ -735,8 +735,7 @@
                               "updated_at",
                               "created_by",
                               "lifecycle_status",
-                              "verification_status",
-                              "verified_fields"
+                              "verification_status"
                             ],
                             "additionalProperties": false
                           }
@@ -1426,11 +1425,11 @@
                                 ]
                               },
                               "verified_fields": {
+                                "description": "Names of the profile details whose verification still stands, sorted.",
                                 "type": "array",
                                 "items": {
                                   "type": "string"
-                                },
-                                "description": "Names of the profile details whose verification still stands, sorted."
+                                }
                               },
                               "score": {
                                 "type": "number"
@@ -1476,8 +1475,7 @@
                               "updated_at",
                               "created_by",
                               "lifecycle_status",
-                              "verification_status",
-                              "verified_fields"
+                              "verification_status"
                             ],
                             "additionalProperties": false
                           }
