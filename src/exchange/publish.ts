@@ -49,6 +49,30 @@ export function schemaInvalidKey(exchangeId: string, syncRunId: string): string 
   return `${runStartKey(exchangeId, syncRunId)}:schema-invalid`;
 }
 
+/** A record rejected as SCHEMA_INVALID: its public state, the problems, its public locations. */
+export type RejectedRecord = { state: Record<string, unknown>; invalid: string[]; locations: ItemLocation[] };
+
+/**
+ * The copy to keep for a rejected record, or null when the held copy needs no
+ * change. It never holds more than the source now shares: a field the record
+ * no longer carries is dropped, a field it carries takes the sent value (a
+ * mask, when the source made it private), and the locations are the sent
+ * ones. Only a field the schema check rejected keeps its held value.
+ */
+export function keptCopy(
+  held: { state: Record<string, unknown>; locations: ItemLocation[] },
+  sent: RejectedRecord,
+): { state: Record<string, unknown>; locations: ItemLocation[] } | null {
+  // `<path>: <reason>`; the top-level field is the path up to `.` or `[`.
+  const rejected = new Set(sent.invalid.map((p) => p.split(/[.[:]/, 1)[0]!.trim()));
+  const state = Object.fromEntries(Object.entries(held.state)
+    .filter(([k]) => k in sent.state)
+    .map(([k, v]) => [k, rejected.has(k) ? v : sent.state[k]]));
+  const locations = sent.locations;
+  if (cacheKey({ s: state, l: locations }) === cacheKey({ s: held.state, l: held.locations })) return null;
+  return { state, locations };
+}
+
 // A run's marker outlives the run; a day is longer than any full pull.
 const RUN_MARKER_TTL_SECONDS = 86_400;
 
@@ -85,7 +109,7 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
   await redis.set(runStartKey(exchangeId, input.syncRunId), now, 'EX', ttlSeconds + RUN_MARKER_TTL_SECONDS, 'NX');
 
   const valid: PublishRecord[] = [];
-  const schemaInvalid: { item_id: string; state: Record<string, unknown>; locations: ItemLocation[] }[] = [];
+  const schemaInvalid: ({ item_id: string } & RejectedRecord)[] = [];
   for (const r of input.records) {
     if (!sameScope(r, scope)) {
       result.rejected.push({ item_id: r.item_id, reason: 'OUT_OF_SCOPE' });
@@ -98,7 +122,7 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       const checked = checkAgainstSchema(shared, schema);
       if (checked.invalid.length > 0) {
         result.rejected.push({ item_id: r.item_id, reason: 'SCHEMA_INVALID', fields: checked.invalid });
-        schemaInvalid.push({ item_id: r.item_id, state: shared, locations: publicLocations(r.item_locations ?? [], schema) });
+        schemaInvalid.push({ item_id: r.item_id, state: shared, invalid: checked.invalid, locations: publicLocations(r.item_locations ?? [], schema) });
         continue;
       }
       valid.push({
@@ -175,9 +199,8 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       }
     }
 
-    // A copy whose record now fails the schema keeps its expires_at but loses
-    // what the source no longer shares: fields the record no longer carries,
-    // and its locations when the record carries none.
+    // A copy whose record now fails the schema keeps its expires_at and is
+    // brought down to what the source now shares (keptCopy).
     const invalidIds = schemaInvalid.map((r) => r.item_id);
     const invalidCopies = invalidIds.length === 0 ? [] : await tx<{ item_id: string; item_state: Record<string, unknown> | null; item_locations: ItemLocation[] | null }[]>`
       SELECT item_id::text AS item_id, item_state, item_locations
@@ -188,11 +211,9 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
     for (const copy of invalidCopies) {
       const sent = schemaInvalid.find((r) => r.item_id === copy.item_id);
       if (!sent) continue;
-      const held = copy.item_state ?? {};
-      const state = Object.fromEntries(Object.entries(held).filter(([k]) => k in sent.state));
-      const heldLocations = copy.item_locations ?? [];
-      const locations = sent.locations.length === 0 ? [] : heldLocations;
-      if (Object.keys(state).length === Object.keys(held).length && locations.length === heldLocations.length) continue;
+      const kept = keptCopy({ state: copy.item_state ?? {}, locations: copy.item_locations ?? [] }, sent);
+      if (!kept) continue;
+      const { state, locations } = kept;
       await tx`
         UPDATE items SET
           item_state = ${tx.json(state as Parameters<typeof tx.json>[0])},
