@@ -291,6 +291,7 @@ async function runSearch(reply: FastifyReply, deps: ApiDeps, body: SearchRequest
         item_instance_url: r.item_instance_url, item_schema_url: r.item_schema_url,
         created_at: r.created_at, updated_at: r.updated_at, created_by: r.created_by, lifecycle_status: r.lifecycle_status,
         verification_status: r.verification_status,
+        verified_fields: r.verified_fields,
         ...(r.score != null ? { score: Number(r.score.toFixed(4)) } : {}),
         ...(r.distanceMeters != null ? { distanceMeters: Math.round(r.distanceMeters) } : {}),
         ...(r.action ? { action: r.action } : {}),

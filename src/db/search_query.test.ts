@@ -22,7 +22,7 @@ beforeAll(async () => {
   await sql`CREATE TABLE items (
     item_network text, item_domain text, item_type text, item_id uuid,
     item_state jsonb NOT NULL DEFAULT '{}', item_locations jsonb NOT NULL DEFAULT '[]',
-    lifecycle_status text NOT NULL DEFAULT 'live',verification_status text NOT NULL DEFAULT 'pending',
+    lifecycle_status text NOT NULL DEFAULT 'live',verification_status text NOT NULL DEFAULT 'pending',verified_fields text[] NOT NULL DEFAULT '{}',
     item_instance_url text, item_schema_url text,
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
     created_by text,
@@ -131,6 +131,15 @@ describe('searchItems', () => {
       expect(verifiedFalse.total).toBe(2);
     } finally {
       await sql`UPDATE items SET verification_status = 'pending' WHERE item_id = ${A}`;
+    }
+  });
+  it('returns each row\'s verified_fields, empty when none stand', async () => {
+    await sql`UPDATE items SET verified_fields = ARRAY['name','phone'] WHERE item_id = ${A}`;
+    try {
+      const { rows } = await searchItems(sql, { ...base, queryVector: vec(1), filters: [], limit: 10, offset: 0 });
+      expect(Object.fromEntries(rows.map((r) => [r.item_id, r.verified_fields]))).toEqual({ [A]: ['name', 'phone'], [B]: [] });
+    } finally {
+      await sql`UPDATE items SET verified_fields = '{}' WHERE item_id = ${A}`;
     }
   });
   it('filters by a created_at range, inclusive on both bounds', async () => {
