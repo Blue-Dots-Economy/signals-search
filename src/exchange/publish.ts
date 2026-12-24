@@ -2,7 +2,7 @@ import type { Sql } from 'postgres';
 import type { Redis } from 'ioredis';
 import type { NetworkRegistry } from '../config/network_registry.js';
 import type { ItemLocation } from '../db/item_search_repo.js';
-import { cacheKey } from '../api/result_cache.js';
+import { cacheKey, clearResultCache } from '../api/result_cache.js';
 import { publicLocations, publicState } from './shareable.js';
 import { checkAgainstSchema } from './validate.js';
 import { ensureCopyPartition, SYSTEM_USER_ID } from './partition.js';
@@ -44,6 +44,35 @@ export function runStartKey(exchangeId: string, syncRunId: string): string {
   return `exchange:sync-run:${exchangeId}:${syncRunId}`;
 }
 
+/** Redis set of the item ids a sync run rejected as SCHEMA_INVALID. */
+export function schemaInvalidKey(exchangeId: string, syncRunId: string): string {
+  return `${runStartKey(exchangeId, syncRunId)}:schema-invalid`;
+}
+
+/** A record rejected as SCHEMA_INVALID: its public state, the problems, its public locations. */
+export type RejectedRecord = { state: Record<string, unknown>; invalid: string[]; locations: ItemLocation[] };
+
+/**
+ * The copy to keep for a rejected record, or null when the held copy needs no
+ * change. It never holds more than the source now shares: a field the record
+ * no longer carries is dropped, a field it carries takes the sent value (a
+ * mask, when the source made it private), and the locations are the sent
+ * ones. Only a field the schema check rejected keeps its held value.
+ */
+export function keptCopy(
+  held: { state: Record<string, unknown>; locations: ItemLocation[] },
+  sent: RejectedRecord,
+): { state: Record<string, unknown>; locations: ItemLocation[] } | null {
+  // `<path>: <reason>`; the top-level field is the path up to `.` or `[`.
+  const rejected = new Set(sent.invalid.map((p) => p.split(/[.[:]/, 1)[0]!.trim()));
+  const state = Object.fromEntries(Object.entries(held.state)
+    .filter(([k]) => k in sent.state)
+    .map(([k, v]) => [k, rejected.has(k) ? v : sent.state[k]]));
+  const locations = sent.locations;
+  if (cacheKey({ s: state, l: locations }) === cacheKey({ s: held.state, l: held.locations })) return null;
+  return { state, locations };
+}
+
 // A run's marker outlives the run; a day is longer than any full pull.
 const RUN_MARKER_TTL_SECONDS = 86_400;
 
@@ -80,6 +109,7 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
   await redis.set(runStartKey(exchangeId, input.syncRunId), now, 'EX', ttlSeconds + RUN_MARKER_TTL_SECONDS, 'NX');
 
   const valid: PublishRecord[] = [];
+  const schemaInvalid: ({ item_id: string } & RejectedRecord)[] = [];
   for (const r of input.records) {
     if (!sameScope(r, scope)) {
       result.rejected.push({ item_id: r.item_id, reason: 'OUT_OF_SCOPE' });
@@ -88,9 +118,11 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
     } else {
       // Public fields first (R1.6), then the shape of what is left against the
       // target schema (R1.9): a record a mapping left invalid is not stored.
-      const checked = checkAgainstSchema(publicState(r.item_state, schema) ?? {}, schema);
+      const shared = publicState(r.item_state, schema) ?? {};
+      const checked = checkAgainstSchema(shared, schema);
       if (checked.invalid.length > 0) {
         result.rejected.push({ item_id: r.item_id, reason: 'SCHEMA_INVALID', fields: checked.invalid });
+        schemaInvalid.push({ item_id: r.item_id, state: shared, invalid: checked.invalid, locations: publicLocations(r.item_locations ?? [], schema) });
         continue;
       }
       valid.push({
@@ -99,6 +131,14 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
         item_locations: publicLocations(r.item_locations ?? [], schema),
       });
     }
+  }
+
+  if (schemaInvalid.length > 0) {
+    const key = schemaInvalidKey(exchangeId, input.syncRunId);
+    await redis.multi()
+      .sadd(key, ...schemaInvalid.map((r) => r.item_id))
+      .expire(key, ttlSeconds + RUN_MARKER_TTL_SECONDS)
+      .exec();
   }
 
   // An item_id held under any other item_network (a local record, or a copy
@@ -119,6 +159,7 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
   if (storable.length > 0) await ensureCopyPartition(sql, exchangeId, scope.item_domain);
 
   const changed: string[] = [];
+  let stripped = 0;
   await sql.begin(async (tx) => {
     const ids = storable.map((r) => r.item_id);
     const held = ids.length === 0 ? [] : await tx<{ item_id: string; item_state: unknown; item_locations: unknown; lifecycle_status: string; updated_at: Date }[]>`
@@ -158,16 +199,46 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       }
     }
 
+    // A copy whose record now fails the schema keeps its expires_at and is
+    // brought down to what the source now shares (keptCopy).
+    const invalidIds = schemaInvalid.map((r) => r.item_id);
+    const invalidCopies = invalidIds.length === 0 ? [] : await tx<{ item_id: string; item_state: Record<string, unknown> | null; item_locations: ItemLocation[] | null }[]>`
+      SELECT item_id::text AS item_id, item_state, item_locations
+      FROM items
+      WHERE item_network = ${exchangeId}
+        AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
+        AND item_id = ANY(${invalidIds}::uuid[])`;
+    for (const copy of invalidCopies) {
+      const sent = schemaInvalid.find((r) => r.item_id === copy.item_id);
+      if (!sent) continue;
+      const kept = keptCopy({ state: copy.item_state ?? {}, locations: copy.item_locations ?? [] }, sent);
+      if (!kept) continue;
+      const { state, locations } = kept;
+      await tx`
+        UPDATE items SET
+          item_state = ${tx.json(state as Parameters<typeof tx.json>[0])},
+          item_locations = ${tx.json(locations as unknown as Parameters<typeof tx.json>[0])}
+        WHERE item_network = ${exchangeId}
+          AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
+          AND item_id = ${copy.item_id}`;
+      changed.push(copy.item_id);
+      stripped++;
+    }
+
     if (input.complete) {
       const start = await redis.get(runStartKey(exchangeId, input.syncRunId));
       // Without the run's start no row can be told apart as not refreshed; the
       // rows lapse at expires_at instead.
       if (start !== null) {
+        // A copy whose record this run rejected as SCHEMA_INVALID is left to its
+        // own expires_at, not deleted here.
+        const keep = await redis.smembers(schemaInvalidKey(exchangeId, input.syncRunId));
         const gone = await tx<{ item_id: string }[]>`
           DELETE FROM items
           WHERE item_network = ${exchangeId}
             AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
             AND expires_at < to_timestamp(${start}::numeric) + make_interval(secs => ${ttlSeconds})
+            AND item_id <> ALL(${keep}::uuid[])
           RETURNING item_id::text AS item_id`;
         if (gone.length > 0) {
           await tx`
@@ -192,6 +263,10 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       'item_id', id, 'op', 'upsert', 'occurred_at', occurredAt,
     );
   }
-  if (input.complete) await redis.del(runStartKey(exchangeId, input.syncRunId));
+  // Withdrawn fields must not be served from cached discover pages.
+  if (stripped > 0) await clearResultCache(redis);
+  if (input.complete) {
+    await redis.del(runStartKey(exchangeId, input.syncRunId), schemaInvalidKey(exchangeId, input.syncRunId));
+  }
   return result;
 }

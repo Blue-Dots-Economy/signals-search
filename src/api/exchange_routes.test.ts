@@ -8,6 +8,7 @@ import { loadNetworkRegistry, type NetworkRegistry } from '../config/network_reg
 import { ItemSearchRepo } from '../db/item_search_repo.js';
 import { processEvent } from '../worker/process_event.js';
 import { deleteExpiredCopies } from '../exchange/expiry.js';
+import { schemaInvalidKey } from '../exchange/publish.js';
 import type { ItemEvent } from '../ingest/stream_consumer.js';
 import { buildServer } from './server.js';
 import type { ExchangeConfig } from '../config.js';
@@ -299,6 +300,49 @@ describe('POST /v1/publish', () => {
     expect(left.map((r) => r.item_id)).toEqual([kept]);
     expect(await sql`SELECT 1 FROM item_search WHERE item_id = ${dropped}`).toHaveLength(0);
     expect(await sql`SELECT 1 FROM items WHERE item_id = ${LOCAL_ID}`).toHaveLength(1);
+  });
+
+  it('keeps a copy as it is, until it expires, when its record fails the schema but still carries every field', async () => {
+    const fits = randomUUID(); const nowInvalid = randomUUID();
+    const held = { service_details: 'speech therapy', provider_category: 'NGO' };
+    await publish(page([record(fits), record(nowInvalid, held)], { complete: true }));
+    await sql`UPDATE items SET expires_at = now() + interval '10 minutes' WHERE item_network = ${SOURCE}`;
+
+    // Every field is still sent, but one no longer fits (as after a target schema change).
+    const run = randomUUID();
+    const first = await publish(page([record(fits), record(nowInvalid, { ...held, provider_category: 'Hospital' })], { syncRunId: run }));
+    expect(first.json().rejected).toEqual([{ item_id: nowInvalid, reason: 'SCHEMA_INVALID', fields: ['provider_category: not an allowed value'] }]);
+    const last = await publish(page([], { syncRunId: run, complete: true }));
+    expect(last.json().deleted).toBe(0);
+
+    const [kept] = await sql<{ item_state: Record<string, unknown>; ttl: number }[]>`
+      SELECT item_state, extract(epoch FROM expires_at - now())::int AS ttl FROM items WHERE item_id = ${nowInvalid}`;
+    expect(kept.item_state).toEqual(held);
+    expect(kept.ttl).toBeLessThanOrEqual(600);
+    expect((await queued()).filter((id) => id === nowInvalid)).toHaveLength(1);
+    expect(await redis.exists(schemaInvalidKey(SOURCE, run))).toBe(0);
+  });
+
+  it('removes from a rejected copy the fields and locations the source no longer sends, keeping its expiry', async () => {
+    const id = randomUUID();
+    await publish(page([record(id, { service_details: 'speech therapy', provider_category: 'NGO' })], { complete: true }));
+    await sql`UPDATE items SET expires_at = now() + interval '10 minutes' WHERE item_id = ${id}`;
+    await redis.set('search:cached-page', '{}');
+
+    // The source stopped sharing service_details (required here) and the location.
+    const run = randomUUID();
+    const first = await publish(page([{ ...record(id, { provider_category: 'NGO' }), item_locations: [] }], { syncRunId: run }));
+    expect(first.json().rejected).toEqual([{ item_id: id, reason: 'SCHEMA_INVALID', fields: ['service_details: required'] }]);
+    const last = await publish(page([], { syncRunId: run, complete: true }));
+    expect(last.json().deleted).toBe(0);
+
+    const [copy] = await sql<{ item_state: Record<string, unknown>; item_locations: unknown[]; ttl: number }[]>`
+      SELECT item_state, item_locations, extract(epoch FROM expires_at - now())::int AS ttl FROM items WHERE item_id = ${id}`;
+    expect(copy.item_state).toEqual({ provider_category: 'NGO' });
+    expect(copy.item_locations).toEqual([]);
+    expect(copy.ttl).toBeLessThanOrEqual(600);
+    expect((await queued()).filter((q) => q === id)).toHaveLength(2);
+    expect(await redis.exists('search:cached-page')).toBe(0);
   });
 
   it('clears cached discover pages when a complete run deletes copies', async () => {
