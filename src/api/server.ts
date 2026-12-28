@@ -21,6 +21,7 @@ import { registerSearchRoute } from './search_route.js';
 import { registerRelevanceRoute } from './relevance_route.js';
 import { registerExchangeRoutes } from './exchange_routes.js';
 import type { ExchangeConfig } from '../config.js';
+import type { AdapterTokenVerifier } from './adapter_token.js';
 
 /** Runs a dependency check with a hard timeout so a hung connection cannot hang /ready. */
 async function probe(fn: () => Promise<unknown>, ms = 2000): Promise<'ok' | 'error'> {
@@ -55,6 +56,8 @@ export type ApiDeps = {
   radiusByPrecision?: Record<PlacePrecision, number>;
   /** Set when EXCHANGE_ENABLED=true: registers publish and purge, and discover includes copies. */
   exchange?: ExchangeConfig;
+  /** Checks the Exchange Adapter's bearer token; without it no token is accepted. */
+  adapterToken?: AdapterTokenVerifier;
   /** How discover orders local records and copies; default `merged`. */
   resultOrder?: 'merged' | 'own_first';
 };
@@ -125,6 +128,7 @@ export function buildServer(opts: {
         components: {
           securitySchemes: {
             apiKeyAuth: { type: 'apiKey', in: 'header', name: 'x-api-key' },
+            bearerAuth: { type: 'http', scheme: 'bearer', description: "Exchange Adapter's Keycloak client-credentials token" },
           },
         },
         tags: [

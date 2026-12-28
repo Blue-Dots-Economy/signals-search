@@ -3,6 +3,7 @@ import { loadConfig } from '../config.js';
 import { createApiSqlClient } from '../db/client.js';
 import { assertSchemaReady, assertExchangeSchemaReady } from '../db/migrate.js';
 import { buildServer } from './server.js';
+import { createAdapterTokenVerifier } from './adapter_token.js';
 import { OpenAiCompatibleEmbedder } from '../embedding/provider.js';
 import { SignalsGeocoder } from '../geo/geocoder.js';
 import { ClientCredentialsTokenSource } from '../geo/token_source.js';
@@ -33,7 +34,7 @@ async function main() {
       })
     : undefined;
   const app = buildServer({
-    deps: { sql, redis, embedder, registry, rerank: cfg.rerank, cacheTtlSeconds: cfg.cache.ttlSeconds, embeddingDim: cfg.embedding.dim, defaultDistanceMeters: cfg.search.defaultDistanceMeters, geocoder, radiusByPrecision: cfg.search.radiusByPrecision, exchange: cfg.exchange, resultOrder: cfg.discover.resultOrder },
+    deps: { sql, redis, embedder, registry, rerank: cfg.rerank, cacheTtlSeconds: cfg.cache.ttlSeconds, embeddingDim: cfg.embedding.dim, defaultDistanceMeters: cfg.search.defaultDistanceMeters, geocoder, radiusByPrecision: cfg.search.radiusByPrecision, exchange: cfg.exchange, adapterToken: cfg.exchange && createAdapterTokenVerifier(cfg.exchange.adapterToken), resultOrder: cfg.discover.resultOrder },
     apiReference: cfg.apiReference,
   });
   if (!geocoder) app.log.info('text-address search disabled: geocoding is not configured');
