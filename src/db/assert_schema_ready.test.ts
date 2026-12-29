@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startPostgres, sqlClient } from '../../test/support/pg.js';
-import { runMigrations, assertSchemaReady } from './migrate.js';
+import { runMigrations, assertSchemaReady, assertItemsReady } from './migrate.js';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 
 let pg: StartedPostgreSqlContainer;
@@ -30,6 +30,28 @@ describe('assertSchemaReady', () => {
       await expect(assertSchemaReady(url)).rejects.toThrow(/source_updated_at/i);
     } finally {
       await sql`ALTER TABLE item_search ADD COLUMN IF NOT EXISTS source_updated_at timestamptz`;
+      await sql.end();
+    }
+  });
+});
+
+describe('assertItemsReady', () => {
+  it('rejects with the Signals migration to apply when items.verified_fields is missing', async () => {
+    const sql = sqlClient(url);
+    try {
+      await sql`CREATE TABLE IF NOT EXISTS items (item_id uuid)`;
+      await expect(assertItemsReady(url)).rejects.toThrow(/items\.verified_fields not found.*0053/s);
+    } finally {
+      await sql.end();
+    }
+  });
+  it('resolves once items has verified_fields', async () => {
+    const sql = sqlClient(url);
+    try {
+      await sql`ALTER TABLE items ADD COLUMN IF NOT EXISTS verified_fields text[] NOT NULL DEFAULT '{}'`;
+      await expect(assertItemsReady(url)).resolves.toBeUndefined();
+    } finally {
+      await sql`DROP TABLE items`;
       await sql.end();
     }
   });
