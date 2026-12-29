@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this service is
 
-`signals-search` is the V1 search & discovery service for **Signals-DPG** — a stepping stone toward a future Beckn/NFH discovery service. It is **Postgres-native** (pgvector + PostGIS) and reads/writes the **shared Signals-DPG database only** (single instance, no federation), replacing a legacy Elasticsearch design. See `README.md` for the product framing and `docs/2026-06-09-signals-search-engine-design.md` for the full spec. Network-model vocabulary (network / domain / instance / item / action) is defined in the workspace-root `CLAUDE.md` and `Signals-DPG/CLAUDE.md`.
+`signals-search` is the V1 search & discovery service for **Signals-DPG** — a stepping stone toward a future Beckn/NFH discovery service. It is **Postgres-native** (pgvector + PostGIS) and reads/writes the **shared Signals-DPG database only** (single instance, no federation), replacing a legacy Elasticsearch design. See `README.md` for the product framing and `docs/2026-06-09-signals-search-engine-design.md` for the full spec. Network-model vocabulary (network / domain / instance / item / action) is defined in the signals-dpg repository's `CLAUDE.md`.
 
 ## Commands
 
