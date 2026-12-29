@@ -55,3 +55,26 @@ export async function assertSchemaReady(databaseUrl: string): Promise<void> {
     await sql.end();
   }
 }
+
+export class ItemsNotReadyError extends Error {}
+
+export async function assertItemsReady(databaseUrl: string): Promise<void> {
+  const sql = postgres(databaseUrl, { max: 1 });
+  try {
+    const [{ hasColumn }] = await sql<{ hasColumn: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'items'
+          AND column_name = 'verified_fields'
+      ) AS "hasColumn"`;
+    if (!hasColumn) {
+      throw new ItemsNotReadyError(
+        'items.verified_fields not found — the database predates the per-detail verification ' +
+        'migration every search reads. Apply Signals-DPG migration ' +
+        '0053_item_verification_v2_backfill (its deploy migrate job) BEFORE rolling out this version.',
+      );
+    }
+  } finally {
+    await sql.end();
+  }
+}

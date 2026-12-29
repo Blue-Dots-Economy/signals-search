@@ -282,6 +282,7 @@ export const ItemResultSchema = z.object({
   created_by: z.string().nullable(),
   lifecycle_status: z.string(),
   verification_status: z.enum(['pending', 'verified']),
+  verified_fields: z.array(z.string()).describe('Names of the profile details whose verification still stands, sorted.'),
   score: z.number().optional(),
   distanceMeters: z.number().optional(),
   action: ItemActionSchema.optional(),

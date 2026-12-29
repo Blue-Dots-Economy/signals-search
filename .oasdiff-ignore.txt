@@ -137,3 +137,6 @@ POST /v1/search/flat widened 'additionalProperties' of the response body from `f
 POST /v1/search/flat widened 'additionalProperties' of the response body from `false` to `schema` for the status `404`
 POST /v1/search/flat widened 'additionalProperties' of the response body from `false` to `schema` for the status `422`
 POST /v1/search/flat widened 'additionalProperties' of the response body from `false` to `schema` for the status `503`
+# Intended addition: search results carry verified_fields, an added response field the standard allows on /v1.
+POST /v1/search added the required property `message/items/items/verified_fields` to the response with the `200` status
+POST /v1/search/flat added the required property `message/items/items/verified_fields` to the response with the `200` status

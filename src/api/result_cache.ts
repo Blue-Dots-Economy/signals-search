@@ -23,7 +23,7 @@ function stableStringify(v: unknown): string {
   return JSON.stringify(v);
 }
 
-const KEY_PREFIX = 'search:v2:';
+const KEY_PREFIX = 'search:v3:';
 
 export function cacheKey(normalizedRequest: unknown): string {
   return createHash('sha256').update(stableStringify(normalizedRequest)).digest('hex');

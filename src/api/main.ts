@@ -1,6 +1,7 @@
 import { Redis } from 'ioredis';
 import { loadConfig } from '../config.js';
 import { createApiSqlClient } from '../db/client.js';
+import { assertItemsReady, ItemsNotReadyError } from '../db/migrate.js';
 import { buildServer } from './server.js';
 import { OpenAiCompatibleEmbedder } from '../embedding/provider.js';
 import { SignalsGeocoder } from '../geo/geocoder.js';
@@ -50,6 +51,16 @@ async function main() {
   process.on('SIGINT', () => void shutdown('SIGINT'));
 
   await app.listen({ host: '0.0.0.0', port: cfg.api.port });
+
+  try {
+    await assertItemsReady(cfg.databaseUrl);
+  } catch (err) {
+    if (err instanceof ItemsNotReadyError) {
+      app.log.fatal(err.message);
+      process.exit(1);
+    }
+    app.log.warn({ err }, 'could not check items.verified_fields at startup');
+  }
 }
 
 main().catch((err) => { console.error('api crashed', err); process.exit(1); });

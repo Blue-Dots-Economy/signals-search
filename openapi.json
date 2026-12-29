@@ -684,6 +684,13 @@
                                   "verified"
                                 ]
                               },
+                              "verified_fields": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Names of the profile details whose verification still stands, sorted."
+                              },
                               "score": {
                                 "type": "number"
                               },
@@ -728,7 +735,8 @@
                               "updated_at",
                               "created_by",
                               "lifecycle_status",
-                              "verification_status"
+                              "verification_status",
+                              "verified_fields"
                             ],
                             "additionalProperties": false
                           }
@@ -1417,6 +1425,13 @@
                                   "verified"
                                 ]
                               },
+                              "verified_fields": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "description": "Names of the profile details whose verification still stands, sorted."
+                              },
                               "score": {
                                 "type": "number"
                               },
@@ -1461,7 +1476,8 @@
                               "updated_at",
                               "created_by",
                               "lifecycle_status",
-                              "verification_status"
+                              "verification_status",
+                              "verified_fields"
                             ],
                             "additionalProperties": false
                           }
