@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startPostgres, sqlClient } from '../../test/support/pg.js';
-import { runMigrations, assertSchemaReady, assertItemsReady } from './migrate.js';
+import { runMigrations, assertSchemaReady, assertItemsReady, ItemsNotReadyError } from './migrate.js';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 
 let pg: StartedPostgreSqlContainer;
@@ -41,6 +41,7 @@ describe('assertItemsReady', () => {
     try {
       await sql`CREATE TABLE IF NOT EXISTS items (item_id uuid)`;
       await expect(assertItemsReady(url)).rejects.toThrow(/items\.verified_fields not found.*0053/s);
+      await expect(assertItemsReady(url)).rejects.toBeInstanceOf(ItemsNotReadyError);
     } finally {
       await sql.end();
     }

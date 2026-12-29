@@ -56,6 +56,8 @@ export async function assertSchemaReady(databaseUrl: string): Promise<void> {
   }
 }
 
+export class ItemsNotReadyError extends Error {}
+
 export async function assertItemsReady(databaseUrl: string): Promise<void> {
   const sql = postgres(databaseUrl, { max: 1 });
   try {
@@ -66,7 +68,7 @@ export async function assertItemsReady(databaseUrl: string): Promise<void> {
           AND column_name = 'verified_fields'
       ) AS "hasColumn"`;
     if (!hasColumn) {
-      throw new Error(
+      throw new ItemsNotReadyError(
         'items.verified_fields not found — the database predates the per-detail verification ' +
         'migration every search reads. Apply Signals-DPG migration ' +
         '0053_item_verification_v2_backfill (its deploy migrate job) BEFORE rolling out this version.',
