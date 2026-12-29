@@ -81,7 +81,12 @@ export async function loadNetworkRegistry(
     networkOf: (n) => (byId.has(n) ? n : (opts.exchangeNetworkId ?? n)),
     hasDomain: (n, d) => Boolean(domain(n, d)),
     itemSchema: (n, d, t) => domain(n, d)?.item_schemas?.[t],
-    guardianConsentRequired: (n, d) => domain(n, d)?.guardian_consent_required ?? true,
+    // As Signals-DPG: a configured domain without the flag is not age-gated;
+    // an unknown one is.
+    guardianConsentRequired: (n, d) => {
+      const dom = domain(n, d);
+      return dom ? dom.guardian_consent_required ?? false : true;
+    },
     vectorizeFields(n, d, t) {
       const schema = domain(n, d)?.item_schemas?.[t];
       return schema ? resolveVectorizeFields(schema).fields : [];

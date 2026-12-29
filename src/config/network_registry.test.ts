@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { loadNetworkRegistry, type NetworkRegistry } from './network_registry.js';
 
 let reg: NetworkRegistry;
@@ -17,6 +20,14 @@ describe('NetworkRegistry', () => {
     expect(reg.guardianConsentRequired('purple_dot', 'provider')).toBe(false);
     expect(reg.guardianConsentRequired('purple_dot', 'aggregator')).toBe(true);
     expect(reg.guardianConsentRequired('nope', 'seeker')).toBe(true);
+  });
+
+  it('treats a configured domain without guardian_consent_required as not age-gated, as Signals-DPG does', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'networks-'));
+    await writeFile(join(dir, 'n.json'), JSON.stringify({ id: 'n', domains: [{ id: 'provider', item_schemas: {} }] }));
+    const r = await loadNetworkRegistry(dir);
+    expect(r.guardianConsentRequired('n', 'provider')).toBe(false);
+    expect(r.guardianConsentRequired('n', 'other')).toBe(true);
   });
 
   it('lists the configured networks; any other item_network is an exchange id', () => {

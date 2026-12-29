@@ -18,8 +18,9 @@ const ScopeSchema = z.object({
 const LocationSchema = z.object({ lat: z.number(), lng: z.number(), label: z.string().optional() });
 
 const PublishRecordSchema = ScopeSchema.extend({
-  // z.guid(), as for item ids elsewhere in this API.
-  item_id: z.guid(),
+  // z.guid(), as for item ids elsewhere in this API, lower-cased as Postgres
+  // returns a uuid, so ids compare equal to the stored ones.
+  item_id: z.guid().transform((id) => id.toLowerCase()),
   item_state: z.record(z.string(), z.unknown()),
   item_locations: z.array(LocationSchema).default([]),
   item_instance_url: z.string().min(1),
@@ -78,7 +79,9 @@ export function registerExchangeRoutes(app: FastifyInstance, deps: ApiDeps, exch
         'Each record is kept to its public fields and stored in items under item_network = sourceExchangeId ' +
         '(that exchange\'s partition, created on its first publish), owned by the system user, with expires_at = now + ttlSeconds; ' +
         'new or changed records are queued for indexing. With complete=true (the run\'s last page), ' +
-        'records of that exchange and scope not refreshed by this syncRunId are deleted.',
+        'records of that exchange and scope not refreshed by this syncRunId are deleted; when the run\'s earlier pages are unknown here ' +
+        '(none arrived, or their record was lost), nothing is deleted and the copies lapse at their expiry. ' +
+        'A record whose item_id is not a UUID, whose URLs are not http(s) or whose locations are out of range is rejected as INVALID_FIELDS.',
       security: [{ apiKeyAuth: [] }],
       body: PublishRequestSchema.extend({
         records: z.array(PublishRecordSchema).max(exchange.publishMaxRecords),

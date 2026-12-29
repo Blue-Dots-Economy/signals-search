@@ -39,7 +39,7 @@ export type PublishResult = {
 
 export type PublishDeps = { sql: Sql; redis: Redis; registry: NetworkRegistry; stream: string };
 
-/** Redis key holding when a sync run's first page arrived (epoch seconds, DB clock). */
+/** Redis key marking a sync run known here: when its first page arrived (epoch seconds, DB clock). */
 export function runStartKey(exchangeId: string, syncRunId: string): string {
   return `exchange:sync-run:${exchangeId}:${syncRunId}`;
 }
@@ -47,6 +47,40 @@ export function runStartKey(exchangeId: string, syncRunId: string): string {
 /** Redis set of the item ids a sync run rejected as SCHEMA_INVALID. */
 export function schemaInvalidKey(exchangeId: string, syncRunId: string): string {
   return `${runStartKey(exchangeId, syncRunId)}:schema-invalid`;
+}
+
+/** Redis set of the item ids a sync run stored or refreshed. */
+export function refreshedKey(exchangeId: string, syncRunId: string): string {
+  return `${runStartKey(exchangeId, syncRunId)}:refreshed`;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The fields of a record Signals-DPG cannot serve: an `item_id` that is not
+ * a UUID, URLs that are not http(s), and locations out of range. Such a record
+ * is rejected as INVALID_FIELDS, so one bad record never breaks a list or map.
+ */
+export function invalidRecordFields(
+  r: Pick<PublishRecord, 'item_id' | 'item_instance_url' | 'item_schema_url' | 'item_locations'>,
+): string[] {
+  const invalid: string[] = [];
+  if (!UUID.test(r.item_id)) invalid.push('item_id');
+  if (!isHttpUrl(r.item_instance_url)) invalid.push('item_instance_url');
+  if (!isHttpUrl(r.item_schema_url)) invalid.push('item_schema_url');
+  (r.item_locations ?? []).forEach((l, i) => {
+    if (!(Math.abs(l.lat) <= 90 && Math.abs(l.lng) <= 180)) invalid.push(`item_locations[${i}]`);
+  });
+  return invalid;
 }
 
 /** A record rejected as SCHEMA_INVALID: its public state, the problems, its public locations. */
@@ -105,14 +139,23 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
   const schema = registry.itemSchema(scope.item_network, scope.item_domain, scope.item_type);
   const result: PublishResult = { accepted: 0, unchanged: 0, deleted: 0, rejected: [] };
 
-  const [{ now }] = await sql<{ now: string }[]>`SELECT extract(epoch FROM now())::text AS now`;
-  await redis.set(runStartKey(exchangeId, input.syncRunId), now, 'EX', ttlSeconds + RUN_MARKER_TTL_SECONDS, 'NX');
+  // The run is known here from its first page on. The closing call never
+  // starts it: a run whose earlier pages are unknown (none arrived, or the
+  // marker was lost) must not delete what those pages stored.
+  const markerTtl = ttlSeconds + RUN_MARKER_TTL_SECONDS;
+  if (!input.complete) {
+    const [{ now }] = await sql<{ now: string }[]>`SELECT extract(epoch FROM now())::text AS now`;
+    await redis.set(runStartKey(exchangeId, input.syncRunId), now, 'EX', markerTtl, 'NX');
+  }
 
   const valid: PublishRecord[] = [];
   const schemaInvalid: ({ item_id: string } & RejectedRecord)[] = [];
   for (const r of input.records) {
+    const badFields = invalidRecordFields(r);
     if (!sameScope(r, scope)) {
       result.rejected.push({ item_id: r.item_id, reason: 'OUT_OF_SCOPE' });
+    } else if (badFields.length > 0) {
+      result.rejected.push({ item_id: r.item_id, reason: 'INVALID_FIELDS', fields: badFields });
     } else if (r.lifecycle_status !== 'live') {
       result.rejected.push({ item_id: r.item_id, reason: 'NOT_LIVE' });
     } else {
@@ -137,7 +180,7 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
     const key = schemaInvalidKey(exchangeId, input.syncRunId);
     await redis.multi()
       .sadd(key, ...schemaInvalid.map((r) => r.item_id))
-      .expire(key, ttlSeconds + RUN_MARKER_TTL_SECONDS)
+      .expire(key, markerTtl)
       .exec();
   }
 
@@ -226,18 +269,21 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
     }
 
     if (input.complete) {
-      const start = await redis.get(runStartKey(exchangeId, input.syncRunId));
-      // Without the run's start no row can be told apart as not refreshed; the
-      // rows lapse at expires_at instead.
-      if (start !== null) {
+      // Not refreshed means not stored by this run, whatever the ttl of earlier
+      // runs. Without the run's marker no row can be told apart as not
+      // refreshed; the rows lapse at expires_at instead.
+      const known = await redis.exists(runStartKey(exchangeId, input.syncRunId));
+      if (known === 1) {
         // A copy whose record this run rejected as SCHEMA_INVALID is left to its
         // own expires_at, not deleted here.
-        const keep = await redis.smembers(schemaInvalidKey(exchangeId, input.syncRunId));
+        const keep = [
+          ...(await redis.smembers(refreshedKey(exchangeId, input.syncRunId))),
+          ...(await redis.smembers(schemaInvalidKey(exchangeId, input.syncRunId))),
+        ];
         const gone = await tx<{ item_id: string }[]>`
           DELETE FROM items
           WHERE item_network = ${exchangeId}
             AND item_domain = ${scope.item_domain} AND item_type = ${scope.item_type}
-            AND expires_at < to_timestamp(${start}::numeric) + make_interval(secs => ${ttlSeconds})
             AND item_id <> ALL(${keep}::uuid[])
           RETURNING item_id::text AS item_id`;
         if (gone.length > 0) {
@@ -251,6 +297,15 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       }
     }
   });
+
+  // Recorded after commit, so a rolled-back page refreshes nothing.
+  if (storable.length > 0) {
+    const key = refreshedKey(exchangeId, input.syncRunId);
+    await redis.multi()
+      .sadd(key, ...storable.map((r) => r.item_id))
+      .expire(key, markerTtl)
+      .exec();
+  }
 
   // Queued after commit, so the worker never reads a row that was rolled back.
   // The event carries the stored key (item_network = the source exchange), so
@@ -266,7 +321,11 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
   // Withdrawn fields must not be served from cached discover pages.
   if (stripped > 0) await clearResultCache(redis);
   if (input.complete) {
-    await redis.del(runStartKey(exchangeId, input.syncRunId), schemaInvalidKey(exchangeId, input.syncRunId));
+    await redis.del(
+      runStartKey(exchangeId, input.syncRunId),
+      schemaInvalidKey(exchangeId, input.syncRunId),
+      refreshedKey(exchangeId, input.syncRunId),
+    );
   }
   return result;
 }
