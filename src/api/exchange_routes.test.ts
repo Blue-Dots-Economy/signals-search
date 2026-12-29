@@ -451,6 +451,23 @@ describe('POST /v1/publish', () => {
     expect(left.map((r) => r.item_id)).toEqual([good]);
   });
 
+  it('keeps a copy as it is, until it expires, when its record is now rejected as INVALID_FIELDS', async () => {
+    const fits = randomUUID(); const nowBad = randomUUID();
+    await publish(page([record(fits), record(nowBad)], { complete: true }));
+    await sql`UPDATE items SET expires_at = now() + interval '10 minutes' WHERE item_network = ${SOURCE}`;
+
+    const run = randomUUID();
+    const first = await publish(page([record(fits), { ...record(nowBad), item_locations: [{ lat: 200, lng: 77.6 }] }], { syncRunId: run }));
+    expect(first.json().rejected).toEqual([{ item_id: nowBad, reason: 'INVALID_FIELDS', fields: ['item_locations[0]'] }]);
+    const last = await publish(page([], { syncRunId: run, complete: true }));
+    expect(last.json().deleted).toBe(0);
+
+    const [kept] = await sql<{ item_locations: unknown; ttl: number }[]>`
+      SELECT item_locations, extract(epoch FROM expires_at - now())::int AS ttl FROM items WHERE item_id = ${nowBad}`;
+    expect(kept.item_locations).not.toEqual([{ lat: 200, lng: 77.6 }]);
+    expect(kept.ttl).toBeLessThanOrEqual(600);
+  });
+
   it('keeps other exchanges\' rows on a complete run', async () => {
     const other = randomUUID();
     await publish(page([record(other)], { sourceExchangeId: 'exchange-c.local' }));
