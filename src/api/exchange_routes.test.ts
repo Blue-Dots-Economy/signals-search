@@ -8,7 +8,7 @@ import { loadNetworkRegistry, type NetworkRegistry } from '../config/network_reg
 import { ItemSearchRepo } from '../db/item_search_repo.js';
 import { processEvent } from '../worker/process_event.js';
 import { deleteExpiredCopies } from '../exchange/expiry.js';
-import { schemaInvalidKey } from '../exchange/publish.js';
+import { runStartKey, schemaInvalidKey } from '../exchange/publish.js';
 import type { ItemEvent } from '../ingest/stream_consumer.js';
 import { buildServer } from './server.js';
 import type { ExchangeConfig } from '../config.js';
@@ -34,7 +34,7 @@ const scope = { item_network: 'purple_dot', item_domain: 'provider', item_type: 
 let pg: StartedPostgreSqlContainer; let redisC: StartedTestContainer;
 let sql: Sql; let redis: Redis; let app: FastifyInstance; let registry: NetworkRegistry;
 let tokens: Awaited<ReturnType<typeof adapterTokens>>; let bearer: string;
-const LOCAL_ID = '99999999-9999-9999-9999-999999999999';
+const LOCAL_ID = '99999999-9999-4999-8999-999999999999';
 
 function record(id: string, state: Record<string, unknown> = { service_details: 'speech therapy' }) {
   return {
@@ -385,6 +385,70 @@ describe('POST /v1/publish', () => {
 
     expect(last.json().deleted).toBe(1);
     expect(await redis.exists('search:cached-page')).toBe(0);
+  });
+
+  it('deletes nothing when the run\'s earlier pages are unknown at the closing call', async () => {
+    const a = randomUUID(); const b = randomUUID();
+    const run = randomUUID();
+    await publish(page([record(a), record(b)], { syncRunId: run }));
+    // The run's marker is lost (Redis restart or eviction) before the closing call.
+    await redis.del(runStartKey(SOURCE, run));
+
+    const last = await publish(page([], { syncRunId: run, complete: true }));
+
+    expect(last.json().deleted).toBe(0);
+    expect(await sql`SELECT 1 FROM items WHERE item_network = ${SOURCE}`).toHaveLength(2);
+    expect(await redis.exists(runStartKey(SOURCE, run))).toBe(0);
+  });
+
+  it('a run with no pages deletes nothing; the copies lapse at their expiry', async () => {
+    await publish(page([record(randomUUID())]));
+    const res = await publish(page([], { complete: true }));
+    expect(res.json().deleted).toBe(0);
+    expect(await sql`SELECT 1 FROM items WHERE item_network = ${SOURCE}`).toHaveLength(1);
+  });
+
+  it('deletes a record the run did not refresh after the ttl was lowered', async () => {
+    const kept = randomUUID(); const withdrawn = randomUUID();
+    await publish(page([record(kept), record(withdrawn)], { ttlSeconds: 2_592_000 }));
+
+    const run = randomUUID();
+    await publish(page([record(kept)], { syncRunId: run, ttlSeconds: 3600 }));
+    const last = await publish(page([], { syncRunId: run, ttlSeconds: 3600, complete: true }));
+
+    expect(last.json().deleted).toBe(1);
+    const left = await sql<{ item_id: string }[]>`SELECT item_id::text AS item_id FROM items WHERE item_network = ${SOURCE}`;
+    expect(left.map((r) => r.item_id)).toEqual([kept]);
+  });
+
+  it('matches an upper-case item_id to the stored one: ID_IN_USE holds, an unchanged copy is not queued again', async () => {
+    const local = await publish(page([record(LOCAL_ID.toUpperCase())]));
+    expect(local.json().rejected).toContainEqual({ item_id: LOCAL_ID, reason: 'ID_IN_USE' });
+
+    const id = randomUUID();
+    await publish(page([record(id)]));
+    const again = await publish(page([record(id.toUpperCase())]));
+    expect(again.json()).toMatchObject({ accepted: 0, unchanged: 1 });
+    expect((await queued()).filter((q) => q === id)).toHaveLength(1);
+  });
+
+  it('rejects a record Signals-DPG cannot serve (INVALID_FIELDS) and stores the rest of the page', async () => {
+    const good = randomUUID(); const badUrl = randomUUID(); const badPlace = randomUUID();
+    const res = await publish(page([
+      record(good),
+      { ...record(badUrl), item_instance_url: 'javascript:alert(1)' },
+      { ...record(badPlace), item_locations: [{ lat: 200, lng: 77.6 }] },
+    ]));
+
+    expect(res.json()).toMatchObject({
+      accepted: 1,
+      rejected: [
+        { item_id: badUrl, reason: 'INVALID_FIELDS', fields: ['item_instance_url'] },
+        { item_id: badPlace, reason: 'INVALID_FIELDS', fields: ['item_locations[0]'] },
+      ],
+    });
+    const left = await sql<{ item_id: string }[]>`SELECT item_id::text AS item_id FROM items WHERE item_network = ${SOURCE}`;
+    expect(left.map((r) => r.item_id)).toEqual([good]);
   });
 
   it('keeps other exchanges\' rows on a complete run', async () => {
