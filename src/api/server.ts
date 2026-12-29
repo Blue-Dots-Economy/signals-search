@@ -19,6 +19,8 @@ import type { PlacePrecision } from './schemas.js';
 import type { NetworkRegistry } from '../config/network_registry.js';
 import { registerSearchRoute } from './search_route.js';
 import { registerRelevanceRoute } from './relevance_route.js';
+import { registerExchangeRoutes } from './exchange_routes.js';
+import type { ExchangeConfig } from '../config.js';
 
 /** Runs a dependency check with a hard timeout so a hung connection cannot hang /ready. */
 async function probe(fn: () => Promise<unknown>, ms = 2000): Promise<'ok' | 'error'> {
@@ -51,6 +53,10 @@ export type ApiDeps = {
   defaultDistanceMeters: number;
   geocoder?: Geocoder;
   radiusByPrecision?: Record<PlacePrecision, number>;
+  /** Set when EXCHANGE_ENABLED=true: registers publish and purge, and discover includes copies. */
+  exchange?: ExchangeConfig;
+  /** How discover orders local records and copies; default `merged`. */
+  resultOrder?: 'merged' | 'own_first';
 };
 
 export type ApiReferenceOptions = { enabled: boolean; publicBaseUrl?: string };
@@ -188,6 +194,7 @@ export function buildServer(opts: {
     );
     registerSearchRoute(instance, opts.deps);
     registerRelevanceRoute(instance, opts.deps);
+    if (opts.deps.exchange) registerExchangeRoutes(instance, opts.deps, opts.deps.exchange);
   });
 
   return app;
