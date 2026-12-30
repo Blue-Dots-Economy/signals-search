@@ -408,6 +408,26 @@ describe('POST /v1/publish', () => {
     expect(await sql`SELECT 1 FROM items WHERE item_network = ${SOURCE}`).toHaveLength(1);
   });
 
+  it('an empty opening page makes the run known: closing it deletes every copy the exchange withdrew', async () => {
+    await publish(page([record(randomUUID()), record(randomUUID())]));
+    const run = randomUUID();
+    await publish(page([], { syncRunId: run }));
+    const last = await publish(page([], { syncRunId: run, complete: true }));
+    expect(last.json().deleted).toBe(2);
+    expect(await sql`SELECT 1 FROM items WHERE item_network = ${SOURCE}`).toHaveLength(0);
+  });
+
+  it('keeps the records sent on the closing page itself', async () => {
+    const first = randomUUID(); const onLast = randomUUID(); const withdrawn = randomUUID();
+    await publish(page([record(withdrawn)]));
+    const run = randomUUID();
+    await publish(page([record(first)], { syncRunId: run }));
+    const last = await publish(page([record(onLast)], { syncRunId: run, complete: true }));
+    expect(last.json()).toMatchObject({ accepted: 1, deleted: 1 });
+    const left = await sql<{ item_id: string }[]>`SELECT item_id::text AS item_id FROM items WHERE item_network = ${SOURCE} ORDER BY item_id`;
+    expect(left.map((r) => r.item_id)).toEqual([first, onLast].sort());
+  });
+
   it('deletes a record the run did not refresh after the ttl was lowered', async () => {
     const kept = randomUUID(); const withdrawn = randomUUID();
     await publish(page([record(kept), record(withdrawn)], { ttlSeconds: 2_592_000 }));

@@ -282,8 +282,10 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       const known = await redis.exists(runStartKey(exchangeId, input.syncRunId));
       if (known === 1) {
         // A copy whose record this run rejected as SCHEMA_INVALID or
-        // INVALID_FIELDS is left to its own expires_at, not deleted here.
+        // INVALID_FIELDS is left to its own expires_at, not deleted here. This
+        // page's records are refreshed too, though recorded only after commit.
         const keep = [
+          ...storable.map((r) => r.item_id),
           ...(await redis.smembers(refreshedKey(exchangeId, input.syncRunId))),
           ...(await redis.smembers(schemaInvalidKey(exchangeId, input.syncRunId))),
         ];

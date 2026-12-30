@@ -75,8 +75,13 @@ function refusedExchangeId(deps: ApiDeps, exchange: ExchangeConfig, exchangeId: 
   return undefined;
 }
 
+// A page of long records (job postings) passes Fastify's 1 MB default; the
+// Adapter halves a page refused as larger than this.
+const PUBLISH_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
+
 export function registerExchangeRoutes(app: FastifyInstance, deps: ApiDeps, exchange: ExchangeConfig): void {
   app.withTypeProvider<ZodTypeProvider>().post('/v1/publish', {
+    bodyLimit: PUBLISH_BODY_LIMIT_BYTES,
     schema: {
       tags: ['exchange'],
       summary: 'Store a page of records copied from another exchange (Exchange Adapter only)',
@@ -86,7 +91,8 @@ export function registerExchangeRoutes(app: FastifyInstance, deps: ApiDeps, exch
         'new or changed records are queued for indexing. With complete=true (the run\'s last page), ' +
         'records of that exchange and scope not refreshed by this syncRunId are deleted; when the run\'s earlier pages are unknown here ' +
         '(none arrived, or their record was lost), nothing is deleted and the copies lapse at their expiry. ' +
-        'A record whose item_id is not a UUID, whose URLs are not http(s) or whose locations are out of range is rejected as INVALID_FIELDS.',
+        'A record whose item_id is not a UUID, whose URLs are not http(s) or whose locations are out of range is rejected as INVALID_FIELDS. ' +
+        'A body over 10 MB is refused with 413.',
       security: [{ bearerAuth: [] }],
       body: PublishRequestSchema.extend({
         records: z.array(PublishRecordSchema).max(exchange.publishMaxRecords),

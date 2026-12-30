@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { checkAgainstSchema, isMaskShaped } from './validate.js';
+import { publicState } from './shareable.js';
 
 const schema = {
   required: ['role', 'natureOfJob', 'hiringManagerName'],
@@ -75,5 +76,24 @@ describe('isMaskShaped', () => {
     for (const value of ['Ravi', 'XL', 'Full-time', '2026-01-01', 42, null]) {
       expect(isMaskShaped(value)).toBe(false);
     }
+  });
+});
+
+describe('required identity fields', () => {
+  it('does not reject a record for a required public name, email or phone, which is never shared', () => {
+    const contact = {
+      required: ['role', 'name', 'email', 'phone'],
+      properties: {
+        role: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' }, phone: { type: 'string' },
+      },
+    };
+    const shared = publicState({ role: 'Driver', name: 'Asha Rao', email: 'a@x.in', phone: '9876543210' }, contact)!;
+    expect(shared).toEqual({ role: 'Driver' });
+    expect(checkAgainstSchema(shared, contact).invalid).toEqual([]);
+  });
+
+  it('still rejects a record without a required field that is shared', () => {
+    const contact = { required: ['role', 'name'], properties: { role: { type: 'string' }, name: { type: 'string' } } };
+    expect(checkAgainstSchema({}, contact).invalid).toEqual(['role: required']);
   });
 });
