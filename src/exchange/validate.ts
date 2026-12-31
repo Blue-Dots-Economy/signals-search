@@ -1,4 +1,5 @@
 import type { ItemSchema } from '../config/vectorize_fields.js';
+import { IDENTITY_KEYS } from './shareable.js';
 
 type Prop = Record<string, unknown>;
 
@@ -81,8 +82,8 @@ function checkObject(value: Record<string, unknown>, schema: Prop, path: string,
 /**
  * Checks a record's public `item_state` (already through `publicState`)
  * against the target item schema. Private fields hold masks (R1.6) and are not
- * type-checked; a required private field may be absent, since private values
- * never leave their exchange. A required public field must be present. A
+ * type-checked; a required private field or identity key (IDENTITY_KEYS) may
+ * be absent, since neither leaves its exchange. A required public field must be present. A
  * mask-shaped value in a public field is the source's mask of a field private
  * there: it is kept as it is, without type or enum checks, and counts as
  * present (G9). `null` on an optional field is kept as absent.
@@ -116,7 +117,8 @@ export function checkAgainstSchema(state: Record<string, unknown>, schema: ItemS
   }
 
   for (const key of requiredOf(schema as Prop)) {
-    if (props[key]?.private === true) continue;
+    // Identity keys never leave their exchange (publicState), public or not.
+    if (props[key]?.private === true || IDENTITY_KEYS.has(key)) continue;
     if (out[key] === undefined || out[key] === null) invalid.push(`${key}: required`);
   }
   return { state: out, invalid };

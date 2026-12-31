@@ -44,7 +44,10 @@ export function runStartKey(exchangeId: string, syncRunId: string): string {
   return `exchange:sync-run:${exchangeId}:${syncRunId}`;
 }
 
-/** Redis set of the item ids a sync run rejected as SCHEMA_INVALID. */
+/**
+ * Redis set of the item ids a sync run rejected for their content (SCHEMA_INVALID,
+ * or INVALID_FIELDS with a UUID item_id): their copies stay until expires_at.
+ */
 export function schemaInvalidKey(exchangeId: string, syncRunId: string): string {
   return `${runStartKey(exchangeId, syncRunId)}:schema-invalid`;
 }
@@ -150,12 +153,15 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
 
   const valid: PublishRecord[] = [];
   const schemaInvalid: ({ item_id: string } & RejectedRecord)[] = [];
+  const invalidFieldIds: string[] = [];
   for (const r of input.records) {
     const badFields = invalidRecordFields(r);
     if (!sameScope(r, scope)) {
       result.rejected.push({ item_id: r.item_id, reason: 'OUT_OF_SCOPE' });
     } else if (badFields.length > 0) {
       result.rejected.push({ item_id: r.item_id, reason: 'INVALID_FIELDS', fields: badFields });
+      // Its last good copy stays until it expires; a non-UUID id has no copy.
+      if (UUID.test(r.item_id)) invalidFieldIds.push(r.item_id);
     } else if (r.lifecycle_status !== 'live') {
       result.rejected.push({ item_id: r.item_id, reason: 'NOT_LIVE' });
     } else {
@@ -176,10 +182,11 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
     }
   }
 
-  if (schemaInvalid.length > 0) {
+  const keptIds = [...schemaInvalid.map((r) => r.item_id), ...invalidFieldIds];
+  if (keptIds.length > 0) {
     const key = schemaInvalidKey(exchangeId, input.syncRunId);
     await redis.multi()
-      .sadd(key, ...schemaInvalid.map((r) => r.item_id))
+      .sadd(key, ...keptIds)
       .expire(key, markerTtl)
       .exec();
   }
@@ -274,9 +281,11 @@ export async function publishRecords(deps: PublishDeps, input: PublishInput): Pr
       // refreshed; the rows lapse at expires_at instead.
       const known = await redis.exists(runStartKey(exchangeId, input.syncRunId));
       if (known === 1) {
-        // A copy whose record this run rejected as SCHEMA_INVALID is left to its
-        // own expires_at, not deleted here.
+        // A copy whose record this run rejected as SCHEMA_INVALID or
+        // INVALID_FIELDS is left to its own expires_at, not deleted here. This
+        // page's records are refreshed too, though recorded only after commit.
         const keep = [
+          ...storable.map((r) => r.item_id),
           ...(await redis.smembers(refreshedKey(exchangeId, input.syncRunId))),
           ...(await redis.smembers(schemaInvalidKey(exchangeId, input.syncRunId))),
         ];

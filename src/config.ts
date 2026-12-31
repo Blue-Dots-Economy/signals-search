@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PlacePrecision } from './api/schemas.js';
+import type { AdapterTokenConfig } from './api/adapter_token.js';
 
 export const DEFAULT_RADIUS_BY_PRECISION: Record<PlacePrecision, number> = {
   postal_code: 10_000,
@@ -80,9 +81,12 @@ const EnvSchema = z
   EXCHANGE_ENABLED: envBool(false),
   // This exchange's id (a DNS name); results from local records carry it.
   EXCHANGE_ID: z.string().min(1).optional(),
-  // Owner (user id) of the Exchange Adapter's API key: the only caller of
-  // sync, publish and purge.
-  EXCHANGE_ADAPTER_USER_ID: z.string().min(1).optional(),
+  // The Exchange Adapter, the only caller of sync, publish and purge, sends a
+  // Keycloak client-credentials token. The JWKS URL may differ from the issuer
+  // when this service reaches Keycloak by an internal host.
+  KEYCLOAK_ISSUER_URL: z.string().url().optional(),
+  KEYCLOAK_JWKS_URL: z.string().url().optional(),
+  EXCHANGE_ADAPTER_CLIENT_ID: z.string().min(1).default('exchange-adapter'),
   // The one network this exchange serves. Copies are stored under the id of the
   // exchange they came from, so this is the network their schemas and
   // vectorize fields are read from, and the network /v2/discover adds them to.
@@ -95,7 +99,7 @@ const EnvSchema = z
   })
   .superRefine((e, ctx) => {
     if (e.EXCHANGE_ENABLED) {
-      const missing = (['EXCHANGE_ID', 'EXCHANGE_ADAPTER_USER_ID'] as const).filter((k) => e[k] === undefined);
+      const missing = (['EXCHANGE_ID', 'KEYCLOAK_ISSUER_URL', 'KEYCLOAK_JWKS_URL'] as const).filter((k) => e[k] === undefined);
       if (missing.length > 0) {
         ctx.addIssue({ code: 'custom', message: `EXCHANGE_ENABLED=true needs ${missing.join(', ')}` });
       }
@@ -129,7 +133,8 @@ export type Config = {
 
 export type ExchangeConfig = {
   exchangeId: string;
-  adapterUserId: string;
+  /** How the Exchange Adapter's token is checked. */
+  adapterToken: AdapterTokenConfig;
   /** The network this exchange serves; copies belong to it. */
   networkId: string;
   /** The local ingest stream: copies are queued with local records. */
@@ -173,10 +178,10 @@ export function loadConfig(env: NodeJS.ProcessEnv | Record<string, string | unde
     runMigrations: e.RUN_MIGRATIONS,
     discover: { resultOrder: e.DISCOVER_RESULT_ORDER },
     exchange:
-      e.EXCHANGE_ENABLED && e.EXCHANGE_ID && e.EXCHANGE_ADAPTER_USER_ID
+      e.EXCHANGE_ENABLED && e.EXCHANGE_ID && e.KEYCLOAK_ISSUER_URL && e.KEYCLOAK_JWKS_URL
         ? {
             exchangeId: e.EXCHANGE_ID,
-            adapterUserId: e.EXCHANGE_ADAPTER_USER_ID,
+            adapterToken: { issuer: e.KEYCLOAK_ISSUER_URL, jwksUrl: e.KEYCLOAK_JWKS_URL, clientId: e.EXCHANGE_ADAPTER_CLIENT_ID },
             networkId: e.EXCHANGE_NETWORK_ID,
             ingestStream: e.INGEST_STREAM,
             publishMaxRecords: e.EXCHANGE_PUBLISH_MAX_RECORDS,

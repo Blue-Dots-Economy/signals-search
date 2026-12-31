@@ -123,13 +123,20 @@ describe('loadConfig', () => {
     expect(cfg.discover.resultOrder).toBe('merged');
   });
 
+  const kc = { KEYCLOAK_ISSUER_URL: 'https://kc.example/realms/r', KEYCLOAK_JWKS_URL: 'http://keycloak:8080/realms/r/protocol/openid-connect/certs' };
+
+  it('overrides the Adapter client id', () => {
+    const cfg = loadConfig({ ...base, EXCHANGE_ENABLED: 'true', EXCHANGE_ID: 'exchange-a.local', ...kc, EXCHANGE_ADAPTER_CLIENT_ID: 'adapter-2' });
+    expect(cfg.exchange?.adapterToken.clientId).toBe('adapter-2');
+  });
+
   it('enables exchange with its ids and defaults', () => {
     const cfg = loadConfig({
-      ...base, EXCHANGE_ENABLED: 'true', EXCHANGE_ID: 'exchange-a.local', EXCHANGE_ADAPTER_USER_ID: 'u-adapter',
+      ...base, EXCHANGE_ENABLED: 'true', EXCHANGE_ID: 'exchange-a.local', ...kc,
     });
     expect(cfg.exchange).toEqual({
       exchangeId: 'exchange-a.local',
-      adapterUserId: 'u-adapter',
+      adapterToken: { issuer: kc.KEYCLOAK_ISSUER_URL, jwksUrl: kc.KEYCLOAK_JWKS_URL, clientId: 'exchange-adapter' },
       networkId: 'blue_dot',
       ingestStream: 'signals:item-events',
       publishMaxRecords: 100,
@@ -139,7 +146,7 @@ describe('loadConfig', () => {
 
   it('reads the exchange network from EXCHANGE_NETWORK_ID', () => {
     const cfg = loadConfig({
-      ...base, EXCHANGE_ENABLED: 'true', EXCHANGE_ID: 'exchange-a.local', EXCHANGE_ADAPTER_USER_ID: 'u-adapter',
+      ...base, EXCHANGE_ENABLED: 'true', EXCHANGE_ID: 'exchange-a.local', ...kc,
       EXCHANGE_NETWORK_ID: 'purple_dot',
     });
     expect(cfg.exchange?.networkId).toBe('purple_dot');
@@ -147,7 +154,9 @@ describe('loadConfig', () => {
 
   it('fails when exchange is enabled without its ids', () => {
     expect(() => loadConfig({ ...base, EXCHANGE_ENABLED: 'true' }))
-      .toThrow(/EXCHANGE_ID, EXCHANGE_ADAPTER_USER_ID/);
+      .toThrow(/EXCHANGE_ID, KEYCLOAK_ISSUER_URL, KEYCLOAK_JWKS_URL/);
+    expect(() => loadConfig({ ...base, EXCHANGE_ENABLED: 'true', EXCHANGE_ID: 'exchange-a.local', KEYCLOAK_ISSUER_URL: kc.KEYCLOAK_ISSUER_URL }))
+      .toThrow(/KEYCLOAK_JWKS_URL/);
   });
 
   it('accepts own_first and rejects an unknown result order', () => {

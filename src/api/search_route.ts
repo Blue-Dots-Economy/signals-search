@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import type { ApiDeps } from './server.js';
 import {
@@ -11,6 +11,7 @@ import { syncPage } from '../db/exchange_sync_query.js';
 import { publicLocations, publicState } from '../exchange/shareable.js';
 import type { Caller } from './auth.js';
 import { authenticateApiKey } from './auth.js';
+import { bearerToken } from './adapter_token.js';
 import { searchItems, type ActionFilter, type ActionMatch, type FilterClause } from '../db/search_query.js';
 import type { MetricBucket, NetworkRegistry } from '../config/network_registry.js';
 import { serializeItemText } from '../ingest/serialize.js';
@@ -103,7 +104,7 @@ function geocoderUnavailable(reply: FastifyReply): FastifyReply {
 }
 
 /**
- * /v2/discover called with the Exchange Adapter's key: one page of this
+ * /v2/discover called with the Exchange Adapter's token: one page of this
  * exchange's live records of the context scope, for another exchange to copy.
  * Intent and filters are ignored; records page in a stable order. Copies are
  * never returned. Each record is reduced to public fields; profiles in an
@@ -473,7 +474,7 @@ const DISCOVER_DESCRIPTION =
   'local (this network only) or other (copies only); meta.totalLocal and totalOther always count both. ' +
   'Results are returned as stored: a copy\'s item_network is the id of the ' +
   'exchange that holds it and its created_by is system. With message.sync: true, ' +
-  'which only the Exchange Adapter\'s key may send and its key must send, it returns one page of ' +
+  'which only the Exchange Adapter (Authorization: Bearer token) may send and it must send, it returns one page of ' +
   'this exchange\'s own shareable records instead (sync: public fields only, no copies, intent ' +
   'ignored); any other caller asking for a sync, or the Adapter asking without it, gets 403. ' + SEARCH_DESCRIPTION;
 
@@ -518,19 +519,29 @@ export function registerSearchRoute(app: FastifyInstance, deps: ApiDeps): void {
     return runSearch(reply, deps, body);
   });
 
-  const discover = async (reply: FastifyReply, caller: Caller, body: DiscoverRequest) => {
+  // The Exchange Adapter is the caller with a valid Keycloak token; every other
+  // caller, whatever its API key's owner, is a plain caller.
+  const authenticateDiscover = async (request: FastifyRequest, reply: FastifyReply): Promise<{ isAdapter: boolean } | null> => {
+    const token = bearerToken(request);
+    if (token === undefined) {
+      return (await requireApiKey(deps, request.headers['x-api-key'] as string | undefined, reply)) ? { isAdapter: false } : null;
+    }
+    if (token && deps.exchange && deps.adapterToken && (await deps.adapterToken(token))) return { isAdapter: true };
+    await reply.code(401).send({ error: 'UNAUTHORIZED', message: 'valid bearer token required' });
+    return null;
+  };
+
+  const discover = async (reply: FastifyReply, isAdapter: boolean, body: DiscoverRequest) => {
     // A sync is asked for explicitly (message.sync) and answered only to the
-    // Exchange Adapter, whose key may only sync. Any other combination is
-    // refused, never answered with a search: with exchange off or a wrong
-    // EXCHANGE_ADAPTER_USER_ID the Adapter's sync fails instead of receiving
-    // search results to pass on.
-    const isAdapter = deps.exchange !== undefined && caller.userId === deps.exchange.adapterUserId;
+    // Exchange Adapter, whose token may only sync. Any other combination is
+    // refused, never answered with a search: with exchange off the Adapter's
+    // sync fails instead of receiving search results to pass on.
     const wantsSync = body.message.sync === true;
     if (wantsSync && !isAdapter) {
       return reply.code(403).send({ error: 'SYNC_NOT_ALLOWED', message: 'only the Exchange Adapter can ask for a sync' });
     }
     if (isAdapter && !wantsSync) {
-      return reply.code(403).send({ error: 'ADAPTER_SYNC_ONLY', message: "the Exchange Adapter's key can only ask for a sync (message.sync: true)" });
+      return reply.code(403).send({ error: 'ADAPTER_SYNC_ONLY', message: "the Exchange Adapter can only ask for a sync (message.sync: true)" });
     }
     if (wantsSync && deps.exchange) return runSync(reply, deps, deps.exchange, body);
     return runSearch(reply, deps, body, 'v2');
@@ -541,14 +552,14 @@ export function registerSearchRoute(app: FastifyInstance, deps: ApiDeps): void {
       tags: ['search'],
       summary: 'Discover items here and in other Blue Dots exchanges',
       description: DISCOVER_DESCRIPTION,
-      security: [{ apiKeyAuth: [] }],
+      security: [{ apiKeyAuth: [] }, { bearerAuth: [] }],
       body: DiscoverRequestSchema,
       response: DISCOVER_RESPONSES,
     },
   }, async (request, reply) => {
-    const caller = await requireApiKey(deps, request.headers['x-api-key'] as string | undefined, reply);
-    if (!caller) return reply;
-    return discover(reply, caller, request.body);
+    const auth = await authenticateDiscover(request, reply);
+    if (!auth) return reply;
+    return discover(reply, auth.isAdapter, request.body);
   });
 
   app.withTypeProvider<ZodTypeProvider>().post('/v2/discover/flat', {
@@ -556,15 +567,15 @@ export function registerSearchRoute(app: FastifyInstance, deps: ApiDeps): void {
       tags: ['search'],
       summary: 'Flattened discover for one-level-only tool integrations',
       description: FLAT_DESCRIPTION('/v2/discover'),
-      security: [{ apiKeyAuth: [] }],
+      security: [{ apiKeyAuth: [] }, { bearerAuth: [] }],
       body: FlatSearchRequestSchema,
       response: DISCOVER_RESPONSES,
     },
   }, async (request, reply) => {
-    const caller = await requireApiKey(deps, request.headers['x-api-key'] as string | undefined, reply);
-    if (!caller) return reply;
+    const auth = await authenticateDiscover(request, reply);
+    if (!auth) return reply;
     const body = await parseFlat(DiscoverRequestSchema, request.body, reply);
     if (!body) return reply;
-    return discover(reply, caller, body);
+    return discover(reply, auth.isAdapter, body);
   });
 }

@@ -61,7 +61,7 @@ describe('OpenAPI / served docs', () => {
     for (const path of ['/v2/discover', '/v2/discover/flat', '/v1/search', '/v1/search/flat']) {
       const op = spec.paths[path]?.post;
       expect(op, path).toBeTruthy();
-      expect(op.security).toEqual([{ apiKeyAuth: [] }]);
+      expect(op.security).toEqual(path.includes('/v2/') ? [{ apiKeyAuth: [] }, { bearerAuth: [] }] : [{ apiKeyAuth: [] }]);
       expect(op.responses?.['200']).toBeTruthy();
       expect(op.deprecated ?? false).toBe(false);
     }

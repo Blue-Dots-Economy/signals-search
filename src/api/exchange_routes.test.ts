@@ -12,6 +12,7 @@ import { runStartKey, schemaInvalidKey } from '../exchange/publish.js';
 import type { ItemEvent } from '../ingest/stream_consumer.js';
 import { buildServer } from './server.js';
 import type { ExchangeConfig } from '../config.js';
+import { adapterTokens, adapterTokenConfig } from '../../test/support/adapter_token.js';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { Sql } from 'postgres';
 import type { FastifyInstance } from 'fastify';
@@ -22,7 +23,7 @@ const OTHER_KEY = 'sk_other_caller_key_abcdefghijklmnopqrs';
 const SOURCE = 'exchange-b.local';
 const exchange: ExchangeConfig = {
   exchangeId: 'exchange-a.local',
-  adapterUserId: 'usr_adapter',
+  adapterToken: adapterTokenConfig,
   networkId: 'purple_dot',
   ingestStream: 'test:item-events',
   publishMaxRecords: 3,
@@ -32,6 +33,7 @@ const scope = { item_network: 'purple_dot', item_domain: 'provider', item_type: 
 
 let pg: StartedPostgreSqlContainer; let redisC: StartedTestContainer;
 let sql: Sql; let redis: Redis; let app: FastifyInstance; let registry: NetworkRegistry;
+let tokens: Awaited<ReturnType<typeof adapterTokens>>; let bearer: string;
 const LOCAL_ID = '99999999-9999-4999-8999-999999999999';
 
 function record(id: string, state: Record<string, unknown> = { service_details: 'speech therapy' }) {
@@ -42,8 +44,8 @@ function record(id: string, state: Record<string, unknown> = { service_details: 
   };
 }
 
-function publish(payload: Record<string, unknown>, key = ADAPTER_KEY) {
-  return app.inject({ method: 'POST', url: '/v1/publish', headers: { 'x-api-key': key }, payload });
+function publish(payload: Record<string, unknown>, headers: Record<string, string> = { authorization: `Bearer ${bearer}` }) {
+  return app.inject({ method: 'POST', url: '/v1/publish', headers, payload });
 }
 
 function page(records: unknown[], extra: Record<string, unknown> = {}) {
@@ -78,10 +80,12 @@ beforeAll(async () => {
   redis = new Redis(redisC.getMappedPort(6379), redisC.getHost());
   await sql`CREATE TABLE "apikey" (id text PRIMARY KEY, key text NOT NULL, reference_id text, user_id text, enabled boolean NOT NULL DEFAULT true, expires_at timestamp, remaining integer)`;
   const hash = (k: string) => createHash('sha256').update(k).digest('base64url');
-  await sql`INSERT INTO "apikey" (id,key,user_id) VALUES ('k1', ${hash(ADAPTER_KEY)}, ${exchange.adapterUserId}), ('k2', ${hash(OTHER_KEY)}, 'usr_other')`;
+  await sql`INSERT INTO "apikey" (id,key,user_id) VALUES ('k1', ${hash(ADAPTER_KEY)}, 'usr_adapter'), ('k2', ${hash(OTHER_KEY)}, 'usr_other')`;
   registry = await loadNetworkRegistry('test/fixtures/networks', { exchangeNetworkId: exchange.networkId });
+  tokens = await adapterTokens();
+  bearer = await tokens.sign();
   app = buildServer({ deps: {
-    sql, redis, registry, exchange,
+    sql, redis, registry, exchange, adapterToken: tokens.verifier,
     embedder: { embed: async () => [] }, rerank: { model: 'r', defaultOn: false, topN: 50 },
     cacheTtlSeconds: 0, embeddingDim: N, defaultDistanceMeters: 30000,
   } });
@@ -95,12 +99,37 @@ beforeEach(async () => {
 });
 
 describe('POST /v1/publish', () => {
-  it('rejects a missing key with 401 and another caller with 403 FORBIDDEN_CALLER', async () => {
-    const none = await app.inject({ method: 'POST', url: '/v1/publish', payload: page([]) });
-    expect(none.statusCode).toBe(401);
-    const other = await publish(page([]), OTHER_KEY);
-    expect(other.statusCode).toBe(403);
-    expect(other.json().error).toBe('FORBIDDEN_CALLER');
+  it('accepts only the Adapter token: any x-api-key, even the Adapter user\'s, gets 403 FORBIDDEN_CALLER', async () => {
+    for (const key of [ADAPTER_KEY, OTHER_KEY]) {
+      const res = await publish(page([]), { 'x-api-key': key });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('FORBIDDEN_CALLER');
+    }
+    expect(await queued()).toEqual([]);
+  });
+
+  it('refuses no credentials, an unknown key, and a bad, wrong-client, expired or wrongly signed token with 401', async () => {
+    const bad: Record<string, string>[] = [
+      {},
+      { 'x-api-key': 'sk_unknown' },
+      { authorization: 'Bearer not-a-jwt' },
+      { authorization: `Bearer ${await tokens.sign({ azp: 'aggregator-dpg' })}` },
+      { authorization: `Bearer ${await tokens.sign({ azp: 'exchange-adapter' }, { expiresAt: Math.floor(Date.now() / 1000) - 60 })}` },
+      { authorization: `Bearer ${await tokens.sign({ azp: 'exchange-adapter' }, { signWith: 'stranger' })}` },
+      // A bad token is never rescued by a valid key beside it.
+      { authorization: 'Bearer not-a-jwt', 'x-api-key': ADAPTER_KEY },
+    ];
+    for (const headers of bad) {
+      const res = await publish(page([]), headers);
+      expect(res.statusCode, JSON.stringify(headers)).toBe(401);
+      expect(res.json().error).toBe('UNAUTHORIZED');
+    }
+    const purge = await app.inject({ method: 'DELETE', url: `/v1/exchanges/${SOURCE}/records`, headers: { authorization: 'Bearer not-a-jwt' } });
+    expect(purge.statusCode).toBe(401);
+  });
+
+  it('accepts the Adapter token', async () => {
+    expect((await publish(page([]))).statusCode).toBe(200);
   });
 
   it('rejects records from this exchange (PUBLISH_FROM_SELF) and an unserved scope (UNSERVED_DOMAIN)', async () => {
@@ -113,13 +142,13 @@ describe('POST /v1/publish', () => {
 
   it('refuses copies for a network other than the exchange network, though it is served here', async () => {
     const otherExchange = buildServer({ deps: {
-      sql, redis, registry, exchange: { ...exchange, networkId: 'other_dot' },
+      sql, redis, registry, exchange: { ...exchange, networkId: 'other_dot' }, adapterToken: tokens.verifier,
       embedder: { embed: async () => [] }, rerank: { model: 'r', defaultOn: false, topN: 50 },
       cacheTtlSeconds: 0, embeddingDim: N, defaultDistanceMeters: 30000,
     } });
     try {
       const res = await otherExchange.inject({
-        method: 'POST', url: '/v1/publish', headers: { 'x-api-key': ADAPTER_KEY }, payload: page([record(randomUUID())]),
+        method: 'POST', url: '/v1/publish', headers: { authorization: `Bearer ${bearer}` }, payload: page([record(randomUUID())]),
       });
       expect(res.statusCode).toBe(404);
       expect(res.json().error).toBe('UNSERVED_DOMAIN');
@@ -379,6 +408,26 @@ describe('POST /v1/publish', () => {
     expect(await sql`SELECT 1 FROM items WHERE item_network = ${SOURCE}`).toHaveLength(1);
   });
 
+  it('an empty opening page makes the run known: closing it deletes every copy the exchange withdrew', async () => {
+    await publish(page([record(randomUUID()), record(randomUUID())]));
+    const run = randomUUID();
+    await publish(page([], { syncRunId: run }));
+    const last = await publish(page([], { syncRunId: run, complete: true }));
+    expect(last.json().deleted).toBe(2);
+    expect(await sql`SELECT 1 FROM items WHERE item_network = ${SOURCE}`).toHaveLength(0);
+  });
+
+  it('keeps the records sent on the closing page itself', async () => {
+    const first = randomUUID(); const onLast = randomUUID(); const withdrawn = randomUUID();
+    await publish(page([record(withdrawn)]));
+    const run = randomUUID();
+    await publish(page([record(first)], { syncRunId: run }));
+    const last = await publish(page([record(onLast)], { syncRunId: run, complete: true }));
+    expect(last.json()).toMatchObject({ accepted: 1, deleted: 1 });
+    const left = await sql<{ item_id: string }[]>`SELECT item_id::text AS item_id FROM items WHERE item_network = ${SOURCE} ORDER BY item_id`;
+    expect(left.map((r) => r.item_id)).toEqual([first, onLast].sort());
+  });
+
   it('deletes a record the run did not refresh after the ttl was lowered', async () => {
     const kept = randomUUID(); const withdrawn = randomUUID();
     await publish(page([record(kept), record(withdrawn)], { ttlSeconds: 2_592_000 }));
@@ -422,6 +471,23 @@ describe('POST /v1/publish', () => {
     expect(left.map((r) => r.item_id)).toEqual([good]);
   });
 
+  it('keeps a copy as it is, until it expires, when its record is now rejected as INVALID_FIELDS', async () => {
+    const fits = randomUUID(); const nowBad = randomUUID();
+    await publish(page([record(fits), record(nowBad)], { complete: true }));
+    await sql`UPDATE items SET expires_at = now() + interval '10 minutes' WHERE item_network = ${SOURCE}`;
+
+    const run = randomUUID();
+    const first = await publish(page([record(fits), { ...record(nowBad), item_locations: [{ lat: 200, lng: 77.6 }] }], { syncRunId: run }));
+    expect(first.json().rejected).toEqual([{ item_id: nowBad, reason: 'INVALID_FIELDS', fields: ['item_locations[0]'] }]);
+    const last = await publish(page([], { syncRunId: run, complete: true }));
+    expect(last.json().deleted).toBe(0);
+
+    const [kept] = await sql<{ item_locations: unknown; ttl: number }[]>`
+      SELECT item_locations, extract(epoch FROM expires_at - now())::int AS ttl FROM items WHERE item_id = ${nowBad}`;
+    expect(kept.item_locations).not.toEqual([{ lat: 200, lng: 77.6 }]);
+    expect(kept.ttl).toBeLessThanOrEqual(600);
+  });
+
   it('keeps other exchanges\' rows on a complete run', async () => {
     const other = randomUUID();
     await publish(page([record(other)], { sourceExchangeId: 'exchange-c.local' }));
@@ -442,7 +508,7 @@ describe('DELETE /v1/exchanges/:exchangeId/records', () => {
              ('purple_dot', ${scope.item_domain}, ${scope.item_type}, ${LOCAL_ID}, 'live')`;
     await redis.set('search:cached-page', '{}');
 
-    const res = await app.inject({ method: 'DELETE', url: `/v1/exchanges/${SOURCE}/records`, headers: { 'x-api-key': ADAPTER_KEY } });
+    const res = await app.inject({ method: 'DELETE', url: `/v1/exchanges/${SOURCE}/records`, headers: { authorization: `Bearer ${bearer}` } });
     expect(res.json()).toEqual({ deleted: 1 });
     const left = await sql<{ item_network: string }[]>`SELECT item_network FROM items ORDER BY item_network`;
     expect(left.map((r) => r.item_network)).toEqual(['exchange-c.local', 'purple_dot']);
@@ -457,15 +523,15 @@ describe('DELETE /v1/exchanges/:exchangeId/records', () => {
 
   it('refuses a network id or this exchange\'s id, leaving local records', async () => {
     for (const id of ['purple_dot', exchange.exchangeId]) {
-      const res = await app.inject({ method: 'DELETE', url: `/v1/exchanges/${id}/records`, headers: { 'x-api-key': ADAPTER_KEY } });
+      const res = await app.inject({ method: 'DELETE', url: `/v1/exchanges/${id}/records`, headers: { authorization: `Bearer ${bearer}` } });
       expect(res.statusCode, id).toBe(400);
       expect(res.json().error).toBe('INVALID_EXCHANGE_ID');
     }
     expect(await sql`SELECT 1 FROM items WHERE item_id = ${LOCAL_ID}`).toHaveLength(1);
   });
 
-  it('403 for a caller other than the Adapter', async () => {
-    const res = await app.inject({ method: 'DELETE', url: `/v1/exchanges/${SOURCE}/records`, headers: { 'x-api-key': OTHER_KEY } });
+  it('403 for an API key, even the Adapter user\'s', async () => {
+    const res = await app.inject({ method: 'DELETE', url: `/v1/exchanges/${SOURCE}/records`, headers: { 'x-api-key': ADAPTER_KEY } });
     expect(res.statusCode).toBe(403);
   });
 });

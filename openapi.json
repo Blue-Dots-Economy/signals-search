@@ -11,6 +11,11 @@
         "type": "apiKey",
         "in": "header",
         "name": "x-api-key"
+      },
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Exchange Adapter's Keycloak client-credentials token"
       }
     },
     "schemas": {}
@@ -1298,7 +1303,7 @@
         "tags": [
           "search"
         ],
-        "description": "/v1/search with records copied from other Blue Dots exchanges. With exchange enabled, results for the exchange's network include copies; intent.exchangeScope picks all (default), local (this network only) or other (copies only); meta.totalLocal and totalOther always count both. Results are returned as stored: a copy's item_network is the id of the exchange that holds it and its created_by is system. With message.sync: true, which only the Exchange Adapter's key may send and its key must send, it returns one page of this exchange's own shareable records instead (sync: public fields only, no copies, intent ignored); any other caller asking for a sync, or the Adapter asking without it, gets 403. Beckn-aligned envelope. Provide any combination of textSearch, an anchor item.id, spatial, orderingCenter, sort, and filters. Ordering: pass `intent.sort` (relevance | newest | nearest); when omitted, ordering is inferred as cosine → distance → recency for backward compatibility. `intent.spatial` FILTERS (s_dwithin); `intent.orderingCenter` only ORDERS and never filters. `meta.sort_applied` always reports the order actually used — an order whose precondition is unmet degrades to newest rather than erroring. textSearch narrows results even when an anchor supplies the ranking vector. With an anchor, a filter with objType \"action\" filters on the anchor's latest action with each result, and include_action returns that action. created_at / updated_at filter the item's own dates in epoch seconds.",
+        "description": "/v1/search with records copied from other Blue Dots exchanges. With exchange enabled, results for the exchange's network include copies; intent.exchangeScope picks all (default), local (this network only) or other (copies only); meta.totalLocal and totalOther always count both. Results are returned as stored: a copy's item_network is the id of the exchange that holds it and its created_by is system. With message.sync: true, which only the Exchange Adapter (Authorization: Bearer token) may send and it must send, it returns one page of this exchange's own shareable records instead (sync: public fields only, no copies, intent ignored); any other caller asking for a sync, or the Adapter asking without it, gets 403. Beckn-aligned envelope. Provide any combination of textSearch, an anchor item.id, spatial, orderingCenter, sort, and filters. Ordering: pass `intent.sort` (relevance | newest | nearest); when omitted, ordering is inferred as cosine → distance → recency for backward compatibility. `intent.spatial` FILTERS (s_dwithin); `intent.orderingCenter` only ORDERS and never filters. `meta.sort_applied` always reports the order actually used — an order whose precondition is unmet degrades to newest rather than erroring. textSearch narrows results even when an anchor supplies the ranking vector. With an anchor, a filter with objType \"action\" filters on the anchor's latest action with each result, and include_action returns that action. created_at / updated_at filter the item's own dates in epoch seconds.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1626,6 +1631,9 @@
         "security": [
           {
             "apiKeyAuth": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "responses": {
@@ -2228,6 +2236,9 @@
         "security": [
           {
             "apiKeyAuth": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "responses": {
@@ -3037,7 +3048,7 @@
         "tags": [
           "exchange"
         ],
-        "description": "Each record is kept to its public fields and stored in items under item_network = sourceExchangeId (that exchange's partition, created on its first publish), owned by the system user, with expires_at = now + ttlSeconds; new or changed records are queued for indexing. With complete=true (the run's last page), records of that exchange and scope not refreshed by this syncRunId are deleted; when the run's earlier pages are unknown here (none arrived, or their record was lost), nothing is deleted and the copies lapse at their expiry. A record whose item_id is not a UUID, whose URLs are not http(s) or whose locations are out of range is rejected as INVALID_FIELDS.",
+        "description": "Each record is kept to its public fields and stored in items under item_network = sourceExchangeId (that exchange's partition, created on its first publish), owned by the system user, with expires_at = now + ttlSeconds; new or changed records are queued for indexing. With complete=true (the run's last page), records of that exchange and scope not refreshed by this syncRunId are deleted; when the run's earlier pages are unknown here (none arrived, or their record was lost), nothing is deleted and the copies lapse at their expiry. A record whose item_id is not a UUID, whose URLs are not http(s) or whose locations are out of range is rejected as INVALID_FIELDS. A body over 10 MB is refused with 413.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3185,7 +3196,7 @@
         },
         "security": [
           {
-            "apiKeyAuth": []
+            "bearerAuth": []
           }
         ],
         "responses": {
@@ -3363,7 +3374,7 @@
         ],
         "security": [
           {
-            "apiKeyAuth": []
+            "bearerAuth": []
           }
         ],
         "responses": {

@@ -2,13 +2,14 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startSearchApp, oneHot, EMBEDDING_DIM, type SearchApp } from '../../test/support/search_app.js';
 import { createItemActionsTable } from '../../test/support/pg.js';
 import type { ExchangeConfig } from '../config.js';
+import { adapterTokenConfig } from '../../test/support/adapter_token.js';
 import type { FastifyInstance } from 'fastify';
 
 const KEY = 'sk_discover_exchange_test_key_abcdefgh';
 const LOCAL = 'exchange-a.local';
 const OTHER = 'exchange-b.local';
 const exchange: ExchangeConfig = {
-  exchangeId: LOCAL, adapterUserId: 'usr_adapter', networkId: 'purple_dot', ingestStream: 's',
+  exchangeId: LOCAL, adapterToken: adapterTokenConfig, networkId: 'purple_dot', ingestStream: 's',
   publishMaxRecords: 100, expiryIntervalMs: 300_000,
 };
 const scope = { item_network: 'purple_dot', item_domain: 'provider', item_type: 'profile_1.0' };
