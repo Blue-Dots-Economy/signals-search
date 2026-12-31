@@ -116,4 +116,42 @@ describe('loadConfig', () => {
       ).toBe(30000);
     });
   });
+
+  it('leaves exchange off by default, with merged result order', () => {
+    const cfg = loadConfig(base);
+    expect(cfg.exchange).toBeUndefined();
+    expect(cfg.discover.resultOrder).toBe('merged');
+  });
+
+  it('enables exchange with its ids and defaults', () => {
+    const cfg = loadConfig({
+      ...base, EXCHANGE_ENABLED: 'true', EXCHANGE_ID: 'exchange-a.local', EXCHANGE_ADAPTER_USER_ID: 'u-adapter',
+    });
+    expect(cfg.exchange).toEqual({
+      exchangeId: 'exchange-a.local',
+      adapterUserId: 'u-adapter',
+      networkId: 'blue_dot',
+      ingestStream: 'signals:item-events',
+      publishMaxRecords: 100,
+      expiryIntervalMs: 300_000,
+    });
+  });
+
+  it('reads the exchange network from EXCHANGE_NETWORK_ID', () => {
+    const cfg = loadConfig({
+      ...base, EXCHANGE_ENABLED: 'true', EXCHANGE_ID: 'exchange-a.local', EXCHANGE_ADAPTER_USER_ID: 'u-adapter',
+      EXCHANGE_NETWORK_ID: 'purple_dot',
+    });
+    expect(cfg.exchange?.networkId).toBe('purple_dot');
+  });
+
+  it('fails when exchange is enabled without its ids', () => {
+    expect(() => loadConfig({ ...base, EXCHANGE_ENABLED: 'true' }))
+      .toThrow(/EXCHANGE_ID, EXCHANGE_ADAPTER_USER_ID/);
+  });
+
+  it('accepts own_first and rejects an unknown result order', () => {
+    expect(loadConfig({ ...base, DISCOVER_RESULT_ORDER: 'own_first' }).discover.resultOrder).toBe('own_first');
+    expect(() => loadConfig({ ...base, DISCOVER_RESULT_ORDER: 'random' })).toThrow();
+  });
 });

@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { startPostgres, sqlClient } from '../../test/support/pg.js';
-import { runMigrations, assertSchemaReady, assertItemsReady, ItemsNotReadyError } from './migrate.js';
+import { startPostgres, sqlClient, createPartitionedItems } from '../../test/support/pg.js';
+import {
+  runMigrations, assertSchemaReady, assertItemsReady, ItemsNotReadyError, assertExchangeSchemaReady,
+} from './migrate.js';
+import { SYSTEM_USER_ID } from '../exchange/partition.js';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 
 let pg: StartedPostgreSqlContainer;
@@ -53,6 +56,35 @@ describe('assertItemsReady', () => {
       await expect(assertItemsReady(url)).resolves.toBeUndefined();
     } finally {
       await sql`DROP TABLE items`;
+      await sql.end();
+    }
+  });
+});
+
+describe('assertExchangeSchemaReady', () => {
+  it('rejects with the migration name before items.expires_at and the system account exist', async () => {
+    await runMigrations(url);
+    await expect(assertExchangeSchemaReady(url)).rejects.toThrow(/0059_items_copies/);
+  });
+
+  it('resolves once Signals-DPG tables exist and the migration has run', async () => {
+    const sql = sqlClient(url);
+    try {
+      await createPartitionedItems(sql);
+      await runMigrations(url);
+      await expect(assertExchangeSchemaReady(url)).resolves.toBeUndefined();
+    } finally {
+      await sql.end();
+    }
+  });
+
+  it('rejects when the system account is missing', async () => {
+    const sql = sqlClient(url);
+    try {
+      await sql`DELETE FROM users WHERE id = ${SYSTEM_USER_ID}`;
+      await expect(assertExchangeSchemaReady(url)).rejects.toThrow(/system/);
+    } finally {
+      await runMigrations(url);
       await sql.end();
     }
   });
