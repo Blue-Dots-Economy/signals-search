@@ -38,3 +38,14 @@ export async function setCached(redis: Redis, key: string, value: unknown, ttlSe
   if (ttlSeconds <= 0) return;
   await redis.set(`${KEY_PREFIX}${key}`, JSON.stringify(value), 'EX', ttlSeconds);
 }
+
+/** Drops every cached discover page, so deleted copies are not served from the
+ *  cache: after a purge, a publish that deleted copies, and expiry. */
+export async function clearResultCache(redis: Redis): Promise<void> {
+  let cursor = '0';
+  do {
+    const [next, keys] = await redis.scan(cursor, 'MATCH', 'search:*', 'COUNT', 500);
+    if (keys.length > 0) await redis.del(...keys);
+    cursor = next;
+  } while (cursor !== '0');
+}

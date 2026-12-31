@@ -1,6 +1,7 @@
 import { describe, it, expect, afterAll } from 'vitest';
-import { startPostgres, sqlClient } from '../../test/support/pg.js';
+import { startPostgres, sqlClient, createPartitionedItems } from '../../test/support/pg.js';
 import { runMigrations } from './migrate.js';
+import { SYSTEM_USER_ID } from '../exchange/partition.js';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 
 let pg: StartedPostgreSqlContainer;
@@ -19,6 +20,33 @@ describe('runMigrations', () => {
     expect(byName['embedding']).toBe('vector');
     expect(byName['geo']).toBe('geography');
     await sql.end();
+  });
+
+  it('leaves a database without Signals-DPG tables alone (no items, no users)', async () => {
+    const sql = sqlClient(pg.getConnectionUri());
+    try {
+      const [{ items }] = await sql<{ items: string | null }[]>`SELECT to_regclass('public.items')::text AS items`;
+      expect(items).toBeNull();
+    } finally {
+      await sql.end();
+    }
+  });
+
+  it('adds items.expires_at and the system account when Signals-DPG tables exist', async () => {
+    const sql = sqlClient(pg.getConnectionUri());
+    try {
+      await createPartitionedItems(sql);
+      await runMigrations(pg.getConnectionUri());
+      const [col] = await sql<{ is_nullable: string }[]>`
+        SELECT is_nullable FROM information_schema.columns WHERE table_name = 'items' AND column_name = 'expires_at'`;
+      expect(col?.is_nullable).toBe('YES');
+      const [owner] = await sql<{ is_nullable: string }[]>`
+        SELECT is_nullable FROM information_schema.columns WHERE table_name = 'items' AND column_name = 'created_by'`;
+      expect(owner?.is_nullable).toBe('NO');
+      expect(await sql`SELECT 1 FROM users WHERE id = ${SYSTEM_USER_ID}`).toHaveLength(1);
+    } finally {
+      await sql.end();
+    }
   });
 
   it('is idempotent (safe to run twice)', async () => {

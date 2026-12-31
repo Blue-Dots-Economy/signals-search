@@ -55,7 +55,7 @@ export async function startSearchApp(opts: SearchAppOptions): Promise<SearchApp>
     lifecycle_status text NOT NULL DEFAULT 'live',verification_status text NOT NULL DEFAULT 'pending',verified_fields text[] NOT NULL DEFAULT '{}',
     item_instance_url text, item_schema_url text,
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
-    created_by text,
+    created_by uuid, subject_birth_year smallint,
     PRIMARY KEY (item_network, item_domain, item_type, item_id))`;
   await sql`CREATE TABLE "apikey" (
     id text PRIMARY KEY, key text NOT NULL, reference_id text, user_id text,
